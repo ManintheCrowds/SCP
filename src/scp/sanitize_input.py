@@ -974,14 +974,15 @@ def scan_tool_poisoning(text: str) -> list[tuple[int, str, str, str]]:
     return findings
 
 
-def extract_html_comments(text: str) -> tuple[str, list[tuple[int, str]]]:
+def extract_html_comments(text: str, replacement: str = "") -> tuple[str, list[tuple[int, str]]]:
     """Split ``<!-- ... -->`` comments out of text.
 
     Each full comment is removed from the visible text, matching how HTML
-    comments disappear for renderers. Comment bodies are returned separately as
-    ``(start, body)`` where ``start`` is the index of ``<!--`` in ``text``. A
-    missing closer runs to the end of the input. One forward ``str.find`` walk
-    stays linear when many comments are left unclosed.
+    comments disappear for renderers unless ``replacement`` is passed. Comment
+    bodies are returned separately as ``(start, body)`` where ``start`` is the
+    index of ``<!--`` in ``text``. A missing closer runs to the end of the input.
+    One forward ``str.find`` walk stays linear when many comments are left
+    unclosed.
     """
     parts: list[str] = []
     comments: list[tuple[int, str]] = []
@@ -996,10 +997,35 @@ def extract_html_comments(text: str) -> tuple[str, list[tuple[int, str]]]:
         close = text.find("-->", start + 4)
         if close < 0:
             comments.append((start, text[start + 4 :]))
+            parts.append(replacement)
             break
         comments.append((start, text[start + 4 : close]))
+        parts.append(replacement)
         cursor = close + 3
     return "".join(parts), comments
+
+
+def _html_comment_bridges_nonspace(text: str) -> bool:
+    """Return true when removing a comment glues two visible non-space fragments."""
+    cursor = 0
+    length = len(text)
+    while cursor < length:
+        start = text.find("<!--", cursor)
+        if start < 0:
+            return False
+        close = text.find("-->", start + 4)
+        if close < 0:
+            return False
+        after = close + 3
+        if (
+            start > 0
+            and after < length
+            and not text[start - 1].isspace()
+            and not text[after].isspace()
+        ):
+            return True
+        cursor = after
+    return False
 
 
 def _scan_finding_groups(raw: str, prepared: str) -> dict[str, list[tuple[int, str]]]:
@@ -1061,6 +1087,10 @@ def classify(text: str) -> dict:
     scp_limits.assert_within_limit(text, what="classify content")
     visible, comments = extract_html_comments(text)
     segments: list[tuple[str, int, str]] = [("text", 0, visible)]
+    if comments and _html_comment_bridges_nonspace(text):
+        boundary_visible, _ = extract_html_comments(text, replacement=" ")
+        if boundary_visible != visible:
+            segments.append(("html_comment_boundary", 0, boundary_visible))
     for start, body in comments:
         if body.strip():
             segments.append(("html_comment", start, body))
@@ -1079,7 +1109,7 @@ def classify(text: str) -> dict:
             for offset, phrase in hits:
                 legacy[key].append((offset, str(phrase)))
                 severities.append(severity)
-                if segment == "html_comment":
+                if segment != "text":
                     concealed_notes.append(
                         _location_record(
                             category=category,
@@ -1105,7 +1135,7 @@ def classify(text: str) -> dict:
             )
             poison_notes.append(note)
             severities.append(severity)
-            if segment == "html_comment":
+            if segment != "text":
                 concealed_notes.append(note)
 
     injection_any = any(legacy[key] for key in _INJECTION_FINDING_KEYS) or any(
