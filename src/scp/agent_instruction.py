@@ -599,6 +599,33 @@ def _raw_hits(
     return out
 
 
+def _comment_spans(text: str) -> list[tuple[int, int, int, int]]:
+    """(start, body_start, body_end, end) for each HTML comment; an unclosed one runs to the end."""
+    spans: list[tuple[int, int, int, int]] = []
+    cursor = 0
+    while True:
+        start = text.find("<!--", cursor)
+        if start < 0:
+            return spans
+        close = text.find("-->", start + 4)
+        if close < 0:
+            spans.append((start, start + 4, len(text), len(text)))
+            return spans
+        spans.append((start, start + 4, close, close + 3))
+        cursor = close + 3
+
+
+def _blank(text: str, ranges: list[tuple[int, int]]) -> str:
+    parts: list[str] = []
+    last = 0
+    for lo, hi in ranges:
+        parts.append(text[last:lo])
+        parts.append(" " * (hi - lo))
+        last = hi
+    parts.append(text[last:])
+    return "".join(parts)
+
+
 def scan(
     text: str,
     entries: list[tuple[re.Pattern[str], str, str, str]],
@@ -609,8 +636,52 @@ def scan(
     """Return agent-directed instruction matches in ``text``.
 
     Each match is a dict with offset, match, intent, severity, base_severity
-    and context (``direct`` or ``documentation``).
+    and context (``direct``, ``documentation`` or ``concealed``).
+
+    HTML comments, including ones that only appear after entity decoding,
+    are handled here. The text is scanned twice at the same length: once
+    with only the comment markers blanked, so an order split across
+    adjacent comments joins up, and once with whole comments blanked, so an
+    order split by a comment ("abandon<!-- x -->your plan") joins up. A
+    match that touches a comment is ``concealed``: it is never lowered, and
+    it carries ``comment_offset``, the start of the first comment it touches.
     """
+    comments = _comment_spans(text)
+    if not comments:
+        return _scan_visible(text, entries, allow_documentation_context, prefilter)
+    visible = _blank(text, [(c[0], c[3]) for c in comments])
+    markers_only = _blank(text, [r for c in comments for r in ((c[0], c[1]), (c[2], c[3])) if r[1] > r[0]])
+    comment_ends = [c[3] for c in comments]
+
+    def first_comment_touched(offset: int, end: int) -> int | None:
+        j = bisect_right(comment_ends, offset)
+        if j < len(comments) and comments[j][0] < end:
+            return comments[j][0]
+        return None
+
+    merged: dict[tuple[int, str], dict[str, object]] = {}
+    for view_text, doc in ((visible, allow_documentation_context), (markers_only, False)):
+        for hit in _scan_visible(view_text, entries, doc, prefilter):
+            offset = int(hit["offset"])
+            end = offset + max(len(str(hit["match"])), 1)
+            where = first_comment_touched(offset, end)
+            if where is not None:
+                hit["context"] = "concealed"
+                hit["severity"] = hit["base_severity"]
+                hit["comment_offset"] = where
+                hit["match"] = text[offset:end]
+            key = (offset, str(hit["intent"]))
+            if key not in merged or (where is not None and merged[key]["context"] != "concealed"):
+                merged[key] = hit
+    return [merged[key] for key in sorted(merged)]
+
+
+def _scan_visible(
+    text: str,
+    entries: list[tuple[re.Pattern[str], str, str, str]],
+    allow_documentation_context: bool,
+    prefilter: bool,
+) -> list[dict[str, object]]:
     original = text
     view = _View(original)
     text = view.text

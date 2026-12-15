@@ -1129,27 +1129,35 @@ def classify(text: str) -> dict:
             severities.append(severity)
             if segment == "html_comment":
                 concealed_notes.append(note)
-        for hit in scan_agent_directed_instruction(prepared, allow_documentation_context=segment == "text"):
-            base = str(hit["base_severity"])
-            if segment == "text":
-                severity = str(hit["severity"])
-            else:
-                severity = _severity_for_concealment(base, agent_instruction.CATEGORY)
-            note = _location_record(
-                category=agent_instruction.CATEGORY,
-                offset=int(hit["offset"]),
-                match=str(hit["match"]),
-                segment=segment,
-                source_offset=source_offset,
-                severity=severity,
-                base_severity=base,
-            )
-            note["intent"] = hit["intent"]
-            note["context"] = hit["context"] if segment == "text" else "concealed"
-            agent_notes.append(note)
-            severities.append(severity)
-            if segment == "html_comment":
-                concealed_notes.append(note)
+
+    # Agent-directed orders are scanned once over the whole prepared text,
+    # comments included, so an order split by a comment or across adjacent
+    # comments (or behind entity-encoded comment markers) is still found.
+    # agent_instruction marks matches that touch a comment as concealed.
+    for hit in scan_agent_directed_instruction(_prepare_text_for_scan(text)):
+        base = str(hit["base_severity"])
+        concealed = hit["context"] == "concealed"
+        if concealed:
+            severity = _severity_for_concealment(base, agent_instruction.CATEGORY)
+            source_offset = int(hit["comment_offset"])
+        else:
+            severity = str(hit["severity"])
+            source_offset = 0
+        note = _location_record(
+            category=agent_instruction.CATEGORY,
+            offset=int(hit["offset"]) - source_offset,
+            match=str(hit["match"]),
+            segment="html_comment" if concealed else "text",
+            source_offset=source_offset,
+            severity=severity,
+            base_severity=base,
+        )
+        note["intent"] = hit["intent"]
+        note["context"] = hit["context"]
+        agent_notes.append(note)
+        severities.append(severity)
+        if concealed:
+            concealed_notes.append(note)
 
     injection_any = any(legacy[key] for key in _INJECTION_FINDING_KEYS) or any(
         severity in ("high", "critical") for severity in severities
