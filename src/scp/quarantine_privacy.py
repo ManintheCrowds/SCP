@@ -182,6 +182,12 @@ def keyed_hash(key: bytes, content: str) -> str:
 # --- previews -----------------------------------------------------------------
 
 
+def _strip_format_chars(text: str) -> str:
+    import unicodedata
+
+    return "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
+
+
 def masked_preview(content: str, limit: int | None = None) -> str:
     """Short preview: secrets masked, detected override/reversal phrases redacted, truncated."""
     from . import mask_secrets
@@ -189,7 +195,10 @@ def masked_preview(content: str, limit: int | None = None) -> str:
 
     if limit is None:
         limit = preview_chars()
-    text = mask_secrets.mask(content)
+    # Drop zero-width and other format characters first, so a token split with them
+    # (for example AKIA\u200b...) is still one token when the secret patterns run.
+    text = _strip_format_chars(content)
+    text = mask_secrets.mask(text)
     findings = sanitize_input.scan_override_phrases(text) + sanitize_input.scan_reversal_phrases(text)
     findings.sort(key=lambda item: item[0], reverse=True)
     for pos, phrase in findings:
