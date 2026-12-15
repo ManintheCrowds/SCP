@@ -177,6 +177,37 @@ def test_detects_long_base64_with_prefix_deterministically(tmp_path):
         assert canary.find_canaries(url_blob, reg) == [cid]
 
 
+def _split_forms(v, cut):
+    a, b = v[:cut], v[cut:]
+    return [
+        "token is " + a + "\n" + b,
+        "see " + a + " " + b,
+        a + " " + b + " was leaked",
+        "the password is " + a + "\n  " + b + " ok",
+        'he said "' + a + '" "' + b + '" then',
+        "key='" + a + "' + '" + b + "'.",
+    ]
+
+
+def test_detects_whitespace_split_next_to_words(tmp_path):
+    import random
+
+    rng = random.Random(1117)
+    key = canary.ensure_key(tmp_path / "k" / "canary.key")
+    pairs = [canary.new_canary() for _ in range(50)]
+    reg = canary.CanaryRegistry(path=tmp_path, key=key, macs={canary.mac_canary(key, v): cid for cid, v in pairs})
+    for cid, v in pairs:
+        for f in _split_forms(v, rng.randrange(1, len(v))):
+            assert canary.find_canaries(f, reg) == [cid], f
+
+
+def test_split_next_to_words_ignores_unregistered(planted):
+    reg = canary.load_registry(planted["registry"])
+    _, other = canary.new_canary()
+    for f in _split_forms(other, 30):
+        assert canary.find_canaries(f, reg) == []
+
+
 def test_default_flag_mode_does_not_block(planted, monkeypatch):
     from scp import scp_mcp
 

@@ -57,6 +57,16 @@ CANARY_RE = re.compile(
     + r"(?![a-z0-9-])",
     re.IGNORECASE,
 )
+# Detection pattern without boundary lookarounds. Collapsing whitespace glues
+# a split canary to the word before or after it ("token is <a> <b> was"), which
+# the bounded CANARY_RE rejects. Only registered keyed hashes count as hits, so
+# dropping the boundaries cannot add false positives from unregistered text.
+CANARY_SCAN_RE = re.compile(
+    re.escape(CANARY_PREFIX)
+    + r"[0-9a-f]{" + str(_ID_HEX) + r"}"
+    + r"(?:-(?:" + _WORD_ALT + r")){" + str(_TAIL_WORDS) + r"}",
+    re.IGNORECASE,
+)
 # Any canary-shaped string, registered or not; used to keep strings out of logs.
 CANARY_SHAPED_RE = re.compile(
     re.escape(CANARY_PREFIX) + r"[0-9a-f]{" + str(_ID_HEX) + r"}(?:-[a-z]+)+",
@@ -382,7 +392,7 @@ def find_canaries(text: str, registry: CanaryRegistry | None = None) -> list[str
         return []
     found: set[str] = set()
     for variant in _scan_variants(text[:_MAX_SCAN_CHARS]):
-        for m in CANARY_RE.finditer(variant):
+        for m in CANARY_SCAN_RE.finditer(variant):
             cid = reg.macs.get(mac_canary(reg.key, m.group(0)))
             if cid:
                 found.add(cid)
