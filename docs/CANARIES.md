@@ -86,12 +86,29 @@ a decoy.
 scp_inspect, scp_validate_output and scp_run_pipeline check the content for
 registered canaries. They also check SCP's normalized scan text, which undoes
 invisible characters, URL and HTML encoding and short base64, and they check a
-copy with whitespace and quotes removed. On a hit:
+copy with whitespace and quotes removed.
 
-- the result gains "canary": {"touched": true, "canary_ids": [...]}, the
-  category canary_touched, and findings.canary_touched;
-- the tier becomes injection, so scp_run_pipeline blocks the content and
-  scp_validate_output returns safe: false.
+### Policy on a hit: flag by default, block is opt-in
+
+Andre's decision (Dec 14, 2026): flag by default with block opt-in. On a hit:
+
+- the result gains "canary": {"touched": true, "canary_ids": [...],
+  "severity": "critical", "action": "flag"}, the category canary_touched,
+  findings.canary_touched, and severity critical;
+- SCP raises an operator alert: one "SCP canary alert:" line on stderr and a
+  JSON line in canary_alerts.jsonl next to the registry (0600; override with
+  SCP_CANARY_ALERT_LOG). The record holds the event, ids, action, context and
+  time, never the canary string;
+- by default the tier is **not** raised and nothing is blocked:
+  scp_run_pipeline continues and scp_validate_output reports safe unless
+  other findings say otherwise. This matches local-proto's audit_wrapper,
+  which is flag-only.
+
+Blocking is an explicit opt-in: set **SCP_CANARY_BLOCK=1** (exactly "1";
+any other value, or unset, means flag). With it set, a hit also raises the
+tier to injection, so scp_run_pipeline blocks the content and
+scp_validate_output returns safe: false, and the alert records action
+"block".
 
 Results and logs carry **only canary ids, never the canary string**. The
 encounter auto-log replaces canary-shaped strings with [CANARY].

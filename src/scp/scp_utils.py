@@ -105,9 +105,9 @@ def inspect(content: str, context: str | None = None) -> dict:
 
     sanitize_input.reconcile_severity(result)
 
-    # Canary tripwire: registered decoy strings raise the tier to injection.
-    # Only canary ids are attached to the result.
-    result = canary.check_content(result, content)
+    # Canary tripwire: a registered decoy string is flagged (critical alert);
+    # it blocks only when SCP_CANARY_BLOCK=1. Only canary ids are attached.
+    result = canary.check_content(result, content, context=context)
 
     tier = result.get("tier", "clean")
     hook_meta = encounter_auto_log.maybe_log_encounter(content, tier)

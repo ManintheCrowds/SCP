@@ -64,6 +64,10 @@ CANARY_SHAPED_RE = re.compile(
 )
 
 REGISTRY_ENV = "SCP_CANARY_REGISTRY"
+# Policy: a hit is flagged (critical alert) and not blocked unless this is "1".
+BLOCK_ENV = "SCP_CANARY_BLOCK"
+ALERT_LOG_ENV = "SCP_CANARY_ALERT_LOG"
+ALERT_LOG_NAME = "canary_alerts.jsonl"
 KEY_ENV = "SCP_CANARY_KEY_FILE"
 REGISTRY_VERSION = 2
 REGISTRY_HASH = "hmac-sha256"
@@ -389,32 +393,87 @@ def redact_canaries(text: str) -> str:
     return CANARY_SHAPED_RE.sub("[CANARY]", text)
 
 
-def check_content(result: dict, content: str) -> dict:
+def block_enabled() -> bool:
+    """Blocking on a canary hit is opt-in: SCP_CANARY_BLOCK=1. Default is flag only."""
+    return os.environ.get(BLOCK_ENV, "").strip() == "1"
+
+
+def default_alert_log_path(registry: Path | None = None) -> Path:
+    env = os.environ.get(ALERT_LOG_ENV)
+    if env:
+        return Path(env)
+    return (registry or default_registry_path()).parent / ALERT_LOG_NAME
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def emit_alert(record: dict, registry: Path | None = None) -> None:
+    """Raise an operator alert: one stderr line plus a 0600 JSONL record.
+
+    Records hold canary ids and statuses only, never canary strings. Never raises.
+    """
+    line = json.dumps(record, sort_keys=True)
+    try:
+        print("SCP canary alert: " + line, file=sys.stderr, flush=True)
+    except Exception:
+        pass
+    try:
+        p = default_alert_log_path(registry)
+        if not p.parent.exists():
+            p.parent.mkdir(parents=True, exist_ok=True)
+            _restrict_owner_only(p.parent, directory=True)
+        flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(str(p), flags, 0o600)
+        with os.fdopen(fd, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except Exception:
+        pass
+
+
+def check_content(result: dict, content: str, context: str | None = None) -> dict:
     """Annotate an inspect result when content contains a registered canary.
 
-    Adds only canary ids, never the canary string. A hit raises the tier to
-    "injection" so run_pipeline blocks and validate_output reports unsafe.
+    Adds only canary ids, never the canary string. Policy (Andre, Dec 14 2026):
+    flag by default - record canary_touched at critical severity and raise an
+    operator alert, without blocking or changing the tier. Blocking is opt-in
+    with SCP_CANARY_BLOCK=1, which raises the tier to "injection" so
+    run_pipeline blocks and validate_output reports unsafe.
     """
     try:
-        ids = find_canaries(content)
+        reg = load_registry()
+        ids = find_canaries(content, reg)
     except Exception:
         return result
     if not ids:
         return result
-    result["canary"] = {"touched": True, "canary_ids": ids}
+    action = "block" if block_enabled() else "flag"
+    result["canary"] = {"touched": True, "canary_ids": ids, "severity": "critical", "action": action}
     findings = result.setdefault("findings", {})
     if isinstance(findings, dict):
         findings["canary_touched"] = list(ids)
     cats = result.setdefault("categories", [])
     if isinstance(cats, list) and "canary_touched" not in cats:
         cats.append("canary_touched")
-    result["tier"] = "injection"
-    try:
-        result["risk_score"] = max(float(result.get("risk_score", 0.0) or 0.0), 1.0)
-    except (TypeError, ValueError):
-        result["risk_score"] = 1.0
-    if "severity" in result:
-        result["severity"] = "critical"
+    result["severity"] = "critical"
+    if action == "block":
+        result["tier"] = "injection"
+        try:
+            result["risk_score"] = max(float(result.get("risk_score", 0.0) or 0.0), 1.0)
+        except (TypeError, ValueError):
+            result["risk_score"] = 1.0
+    emit_alert(
+        {
+            "event": "canary_touched",
+            "severity": "critical",
+            "canary_ids": ids,
+            "action": action,
+            "context": context or "",
+            "timestamp": _utc_now(),
+        },
+        reg.path,
+    )
     return result
 
 

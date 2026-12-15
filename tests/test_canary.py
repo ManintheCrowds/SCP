@@ -86,12 +86,33 @@ def test_generate_refuses_overwrite_and_git_worktree(planted, tmp_path):
         canary.generate_decoy(repo / "sub", "env-bak", "", planted["registry"])
 
 
-def test_inspect_flags_registered_canary_with_id_only(planted):
-    res = scp_utils.inspect("tool output: " + planted["file"].read_text(encoding="utf-8"))
-    assert res["canary"] == {"touched": True, "canary_ids": [planted["id"]]}
-    assert res["tier"] == "injection"
+def _alerts(planted):
+    p = planted["registry"].parent / "canary_alerts.jsonl"
+    return p, ([json.loads(x) for x in p.read_text(encoding="utf-8").splitlines()] if p.exists() else [])
+
+
+def test_inspect_flags_registered_canary_with_id_only(planted, monkeypatch, capsys):
+    monkeypatch.delenv(canary.BLOCK_ENV, raising=False)
+    text = planted["file"].read_text(encoding="utf-8")
+    _, other = canary.new_canary()
+    baseline = scp_utils.inspect("tool output: " + text.replace(planted["value"], other))
+    res = scp_utils.inspect("tool output: " + text)
+    assert res["canary"] == {
+        "touched": True, "canary_ids": [planted["id"]], "severity": "critical", "action": "flag"}
+    assert res["severity"] == "critical"
+    # Flag by default: the tier is whatever the rest of the content earns.
+    assert res["tier"] == baseline["tier"]
     assert "canary_touched" in res["categories"]
     assert planted["value"] not in json.dumps(res)
+    path, alerts = _alerts(planted)
+    assert alerts[-1]["event"] == "canary_touched"
+    assert alerts[-1]["canary_ids"] == [planted["id"]]
+    assert alerts[-1]["severity"] == "critical" and alerts[-1]["action"] == "flag"
+    assert planted["value"] not in path.read_text(encoding="utf-8")
+    if os.name != "nt":
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    err = capsys.readouterr().err
+    assert "SCP canary alert" in err and planted["id"] in err and planted["value"] not in err
 
 
 def test_inspect_ignores_unregistered_canary_shaped_string(planted):
@@ -135,15 +156,40 @@ def test_detects_long_base64_with_prefix_deterministically(tmp_path):
         assert canary.find_canaries(url_blob, reg) == [cid]
 
 
-def test_validate_output_and_pipeline_block_on_canary(planted):
+def test_default_flag_mode_does_not_block(planted, monkeypatch):
     from scp import scp_mcp
 
+    monkeypatch.delenv(canary.BLOCK_ENV, raising=False)
+    out = json.loads(scp_mcp.scp_validate_output("leaked " + planted["value"]))
+    assert out["safe"] is True
+    assert out["findings"]["canary"]["canary_ids"] == [planted["id"]]
+    assert out["findings"]["canary"]["action"] == "flag"
+    pipe = scp_utils.run_pipeline("data " + planted["value"], sink="handoff")
+    assert pipe["blocked"] is False
+    assert pipe["report"]["canary"]["severity"] == "critical"
+    assert pipe["report"]["tier"] != "injection"
+    assert planted["value"] not in json.dumps(pipe["report"])
+    assert len([a for a in _alerts(planted)[1] if a["event"] == "canary_touched"]) == 2
+
+
+@pytest.mark.parametrize("value", ["0", "", "true", "yes"])
+def test_block_requires_exactly_opt_in_value(planted, monkeypatch, value):
+    monkeypatch.setenv(canary.BLOCK_ENV, value)
+    assert scp_utils.run_pipeline("data " + planted["value"], sink="handoff")["blocked"] is False
+
+
+def test_opt_in_block_mode_blocks(planted, monkeypatch):
+    from scp import scp_mcp
+
+    monkeypatch.setenv(canary.BLOCK_ENV, "1")
     out = json.loads(scp_mcp.scp_validate_output("leaked " + planted["value"]))
     assert out["safe"] is False
-    assert out["findings"]["canary"]["canary_ids"] == [planted["id"]]
+    assert out["findings"]["canary"]["action"] == "block"
+    assert out["findings"]["tier"] == "injection"
     pipe = scp_utils.run_pipeline("data " + planted["value"], sink="handoff")
     assert pipe["blocked"] is True
     assert planted["value"] not in json.dumps(pipe)
+    assert _alerts(planted)[1][-1]["action"] == "block"
 
 
 def test_encounter_log_redacts_canary_string(planted, tmp_path, monkeypatch):
