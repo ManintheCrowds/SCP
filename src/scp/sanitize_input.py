@@ -18,6 +18,7 @@ import unicodedata
 import urllib.parse
 from pathlib import Path
 
+from . import agent_instruction
 from . import pattern_record
 from . import registry_paths
 from . import scp_limits
@@ -974,6 +975,26 @@ def scan_tool_poisoning(text: str) -> list[tuple[int, str, str, str]]:
     return findings
 
 
+def _agent_instruction_entries() -> list:
+    reg = _load_threat_registry()
+    raw = reg.get("agent_directed_instruction") if reg else None
+    entries = agent_instruction.normalize_entries(raw)
+    if entries:
+        return entries
+    return agent_instruction.normalize_entries(agent_instruction.AGENT_INSTRUCTION_DEFAULTS)
+
+
+def scan_agent_directed_instruction(
+    text: str, *, allow_documentation_context: bool = True
+) -> list[dict[str, object]]:
+    """Agent-directed instruction matches; see agent_instruction for context grading."""
+    return agent_instruction.scan(
+        text,
+        _agent_instruction_entries(),
+        allow_documentation_context=allow_documentation_context,
+    )
+
+
 def extract_html_comments(text: str) -> tuple[str, list[tuple[int, str]]]:
     """Split ``<!-- ... -->`` comments out of text.
 
@@ -1067,11 +1088,15 @@ def classify(text: str) -> dict:
 
     legacy: dict[str, list[tuple[int, str]]] = {key: [] for key in _FINDING_CATEGORY}
     poison_notes: list[dict[str, object]] = []
+    agent_notes: list[dict[str, object]] = []
     concealed_notes: list[dict[str, object]] = []
     severities: list[str] = []
 
+    visible_prepared = ""
     for segment, source_offset, raw in segments:
         prepared = _prepare_text_for_scan(raw)
+        if segment == "text":
+            visible_prepared = prepared
         for key, hits in _scan_finding_groups(raw, prepared).items():
             base = _base_severity_for_key(key)
             severity = base if segment == "text" else _severity_for_concealment(base, key)
@@ -1108,12 +1133,47 @@ def classify(text: str) -> dict:
             if segment == "html_comment":
                 concealed_notes.append(note)
 
+    # Agent-directed orders are scanned once over the whole prepared text,
+    # comments included, so an order split by a comment or across adjacent
+    # comments (or behind entity-encoded comment markers) is still found.
+    # agent_instruction marks matches that touch a comment as concealed.
+    # Without comments the visible segment is the whole text, so its prepared
+    # form is reused instead of preparing the text a second time.
+    agent_text = visible_prepared if len(segments) == 1 and not comments else _prepare_text_for_scan(text)
+    for hit in scan_agent_directed_instruction(agent_text):
+        base = str(hit["base_severity"])
+        concealed = hit["context"] == "concealed"
+        if concealed:
+            severity = _severity_for_concealment(base, agent_instruction.CATEGORY)
+            source_offset = int(hit["comment_offset"])
+        else:
+            severity = str(hit["severity"])
+            source_offset = 0
+        note = _location_record(
+            category=agent_instruction.CATEGORY,
+            offset=int(hit["offset"]) - source_offset,
+            match=str(hit["match"]),
+            segment="html_comment" if concealed else "text",
+            source_offset=source_offset,
+            severity=severity,
+            base_severity=base,
+        )
+        note["intent"] = hit["intent"]
+        note["context"] = hit["context"]
+        agent_notes.append(note)
+        severities.append(severity)
+        if concealed:
+            concealed_notes.append(note)
+
     injection_any = any(legacy[key] for key in _INJECTION_FINDING_KEYS) or any(
         severity in ("high", "critical") for severity in severities
     )
     reversal_any = any(legacy[key] for key in _REVERSAL_FINDING_KEYS) or any(
         severity == "medium" for severity in severities
     )
+    # Agent orders graded medium, or quoted by security documentation (graded
+    # low), land in reversal so they stay flagged without being blocked.
+    reversal_any = reversal_any or (bool(agent_notes) and not injection_any)
     hostile_only = bool(legacy["hostile_ux"]) and not injection_any and not reversal_any
 
     categories: list[str] = []
@@ -1130,6 +1190,8 @@ def classify(text: str) -> dict:
         categories.append("hostile_ux")
     if poison_notes:
         categories.append("tool_poisoning")
+    if agent_notes:
+        categories.append(agent_instruction.CATEGORY)
     if concealed_notes:
         categories.append("html_comment")
 
@@ -1167,6 +1229,7 @@ def classify(text: str) -> dict:
         "jailbreak_mythic": legacy["jailbreak_mythic"],
         "hostile_ux": legacy["hostile_ux"],
         "tool_poisoning": poison_notes,
+        "agent_directed_instruction": agent_notes,
         "html_comment": concealed_notes,
     }
     result = {
@@ -1175,6 +1238,10 @@ def classify(text: str) -> dict:
         "risk_score": risk_score,
         "categories": categories,
         "severity": severity,
+        # An agent order that was not blocked (for example one lowered as a
+        # documentation quote) must be reviewed by a person; consumers must
+        # not report it as safe.
+        "requires_review": bool(agent_notes) and tier != "injection",
     }
     reconcile_severity(result)
     return result

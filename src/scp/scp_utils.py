@@ -394,7 +394,19 @@ def run_pipeline(content: str, sink: str, options: dict | None = None) -> dict:
                 "detail": "skipped_injection_blocked",
             }
         )
-        return {"result": None, "blocked": blocked, "report": report, "steps": steps}
+        return {"result": None, "blocked": blocked, "requires_review": False, "report": report, "steps": steps}
+
+    if report.get("requires_review"):
+        # Held for a person: the content is not forwarded to the sink and the
+        # run is not reported as passed.
+        steps.append(
+            {
+                "name": "review",
+                "ok": False,
+                "detail": "held_requires_review",
+            }
+        )
+        return {"result": None, "blocked": False, "requires_review": True, "report": report, "steps": steps}
 
     if tier == "reversal":
         san = sanitize(content, mode="strip_unicode")
@@ -417,4 +429,4 @@ def run_pipeline(content: str, sink: str, options: dict | None = None) -> dict:
             "detail": {"wrapper": wrapper},
         }
     )
-    return {"result": contained, "blocked": False, "report": report, "steps": steps}
+    return {"result": contained, "blocked": False, "requires_review": False, "report": report, "steps": steps}
