@@ -1,0 +1,324 @@
+# PURPOSE: Canary files and honeytokens - generate inert decoy credentials and detect them.
+# GUARDRAIL: Canaries are synthetic markers, never working credentials. Logs record only canary ids.
+
+"""Canary files and honeytokens for SCP.
+
+Canary format (documented in docs/CANARIES.md)::
+
+    mitc-canary-<id>-<w1>-<w2>-...-<w8>
+
+* "mitc-canary-" is the distinctive prefix.
+* <id> is 8 lowercase hex characters; the canary id is "cnry-<id>".
+* the tail is 8 words drawn from a small fixed word list. Words keep the
+  string low-entropy and obviously synthetic, so generic secret scanners do
+  not treat it as a key, and it matches no provider key format.
+
+The registry maps canary id -> SHA-256 of the canary string. It never stores
+the plaintext canary. Detection extracts candidate strings with the prefix,
+hashes them, and looks the hash up in the registry.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+CANARY_PREFIX = "mitc-canary-"
+CANARY_WORDS: tuple[str, ...] = (
+    "decoy",
+    "canary",
+    "inert",
+    "sample",
+    "notreal",
+    "example",
+    "honeytoken",
+    "tripwire",
+)
+_TAIL_WORDS = 8
+_ID_HEX = 8
+
+_WORD_ALT = "|".join(CANARY_WORDS)
+CANARY_RE = re.compile(
+    r"(?<![a-z0-9-])"
+    + re.escape(CANARY_PREFIX)
+    + r"([0-9a-f]{" + str(_ID_HEX) + r"})"
+    + r"((?:-(?:" + _WORD_ALT + r")){" + str(_TAIL_WORDS) + r"})"
+    + r"(?![a-z0-9-])",
+    re.IGNORECASE,
+)
+# Any canary-shaped string, registered or not; used to keep strings out of logs.
+CANARY_SHAPED_RE = re.compile(
+    re.escape(CANARY_PREFIX) + r"[0-9a-f]{" + str(_ID_HEX) + r"}(?:-[a-z]+)+",
+    re.IGNORECASE,
+)
+
+REGISTRY_ENV = "SCP_CANARY_REGISTRY"
+REGISTRY_VERSION = 1
+_MAX_REGISTRY_BYTES = 1_048_576
+_MAX_SCAN_CHARS = 2_000_000
+
+TEMPLATES = ("env-bak", "credentials-backup", "aws-credentials")
+_TEMPLATE_FILES = {
+    "env-bak": ".env.bak",
+    "credentials-backup": "credentials-backup.txt",
+    "aws-credentials": "aws-credentials-backup",
+}
+
+
+def canary_id_for(id_hex: str) -> str:
+    return "cnry-" + id_hex.lower()
+
+
+def hash_canary(value: str) -> str:
+    return hashlib.sha256(value.lower().encode("utf-8")).hexdigest()
+
+
+def new_canary() -> tuple[str, str]:
+    """Return (canary_id, canary_string)."""
+    id_hex = secrets.token_hex(_ID_HEX // 2)
+    tail = "-".join(secrets.choice(CANARY_WORDS) for _ in range(_TAIL_WORDS))
+    return canary_id_for(id_hex), f"{CANARY_PREFIX}{id_hex}-{tail}"
+
+
+def default_registry_path() -> Path:
+    env = os.environ.get(REGISTRY_ENV)
+    if env:
+        return Path(env)
+    if sys.platform == "win32":
+        base = Path(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")))
+        return base / "scp" / "canary_registry.json"
+    base = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+    return base / "scp" / "canary_registry.json"
+
+
+def _restrict_owner_only(path: Path, *, directory: bool = False) -> None:
+    """Best-effort owner-only permissions (POSIX mode; Windows chmod is limited)."""
+    try:
+        os.chmod(path, 0o700 if directory else 0o600)
+    except OSError:
+        pass
+
+
+def load_registry(path: Path | None = None) -> dict[str, str]:
+    """Return {sha256: canary_id}. Missing, unreadable or invalid registry -> empty."""
+    p = path or default_registry_path()
+    try:
+        if not p.is_file() or p.stat().st_size > _MAX_REGISTRY_BYTES:
+            return {}
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    entries = data.get("canaries") if isinstance(data, dict) else None
+    if not isinstance(entries, list):
+        return {}
+    out: dict[str, str] = {}
+    for e in entries:
+        if not isinstance(e, dict):
+            continue
+        cid, digest = e.get("id"), e.get("sha256")
+        if (
+            isinstance(cid, str)
+            and isinstance(digest, str)
+            and re.fullmatch(r"cnry-[0-9a-f]{8}", cid)
+            and re.fullmatch(r"[0-9a-f]{64}", digest)
+        ):
+            out[digest] = cid
+    return out
+
+
+def _read_registry_doc(path: Path) -> dict:
+    if path.is_file():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raise ValueError("existing canary registry is unreadable or invalid")
+        if isinstance(data, dict) and isinstance(data.get("canaries"), list):
+            return data
+        raise ValueError("existing canary registry is unreadable or invalid")
+    return {"version": REGISTRY_VERSION, "hash": "sha256", "canaries": []}
+
+
+def register_canary(canary_id: str, value: str, label: str, path: Path | None = None) -> Path:
+    """Append {id, sha256, label, created} to the registry. Plaintext is not stored."""
+    p = path or default_registry_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    _restrict_owner_only(p.parent, directory=True)
+    doc = _read_registry_doc(p)
+    doc["canaries"].append(
+        {
+            "id": canary_id,
+            "sha256": hash_canary(value),
+            "label": label[:64],
+            "created": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
+    )
+    tmp = p.with_name(p.name + ".tmp")
+    tmp.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+    _restrict_owner_only(tmp)
+    os.replace(tmp, p)
+    _restrict_owner_only(p)
+    return p
+
+
+def _scan_variants(text: str) -> list[str]:
+    variants = [text]
+    try:
+        from . import sanitize_input
+
+        prepared = sanitize_input._prepare_text_for_scan(text)
+        if prepared != text:
+            variants.append(prepared)
+    except Exception:
+        pass
+    # Rejoin pieces split by whitespace, quotes or JSON/CSV punctuation.
+    for v in list(variants):
+        collapsed = re.sub(r"[\s\"'+,\\]+", "", v)
+        if collapsed != v:
+            variants.append(collapsed)
+    return variants
+
+
+def find_canaries(text: str, registry: dict[str, str] | None = None) -> list[str]:
+    """Return sorted canary ids of registered canaries present in text."""
+    if not isinstance(text, str) or not text:
+        return []
+    reg = load_registry() if registry is None else registry
+    if not reg:
+        return []
+    found: set[str] = set()
+    for variant in _scan_variants(text[:_MAX_SCAN_CHARS]):
+        for m in CANARY_RE.finditer(variant):
+            digest = hash_canary(m.group(0))
+            for known, cid in reg.items():
+                if hmac.compare_digest(known, digest):
+                    found.add(cid)
+                    break
+    return sorted(found)
+
+
+def redact_canaries(text: str) -> str:
+    """Replace canary-shaped strings with a marker, for logs."""
+    if not isinstance(text, str):
+        return text
+    return CANARY_SHAPED_RE.sub("[CANARY]", text)
+
+
+def check_content(result: dict, content: str) -> dict:
+    """Annotate an inspect result when content contains a registered canary.
+
+    Adds only canary ids, never the canary string. A hit raises the tier to
+    "injection" so run_pipeline blocks and validate_output reports unsafe.
+    """
+    try:
+        ids = find_canaries(content)
+    except Exception:
+        return result
+    if not ids:
+        return result
+    result["canary"] = {"touched": True, "canary_ids": ids}
+    findings = result.setdefault("findings", {})
+    if isinstance(findings, dict):
+        findings["canary_touched"] = list(ids)
+    cats = result.setdefault("categories", [])
+    if isinstance(cats, list) and "canary_touched" not in cats:
+        cats.append("canary_touched")
+    result["tier"] = "injection"
+    try:
+        result["risk_score"] = max(float(result.get("risk_score", 0.0) or 0.0), 1.0)
+    except (TypeError, ValueError):
+        result["risk_score"] = 1.0
+    if "severity" in result:
+        result["severity"] = "critical"
+    return result
+
+
+def render_decoy(template: str, value: str) -> str:
+    note = (
+        "# Synthetic decoy credential (canary). Not a working credential.\n"
+        "# Any use of this value is reported as a decoy touch.\n"
+    )
+    if template == "env-bak":
+        return note + f"APP_ENV=production\nSERVICE_API_KEY={value}\nSERVICE_API_SECRET={value}\n"
+    if template == "credentials-backup":
+        return note.replace("#", ";") + f"username=svc-backup\npassword={value}\n"
+    if template == "aws-credentials":
+        return note + f"[default]\naws_access_key_id={value}\naws_secret_access_key={value}\n"
+    raise ValueError(f"unknown template: {template}")
+
+
+def _inside_git_worktree(path: Path) -> bool:
+    for parent in [path] + list(path.parents):
+        if (parent / ".git").exists():
+            return True
+    return False
+
+
+def generate_decoy(
+    out_dir: Path,
+    template: str = "env-bak",
+    label: str = "",
+    registry: Path | None = None,
+    allow_git: bool = False,
+) -> dict:
+    if template not in TEMPLATES:
+        raise ValueError(f"template must be one of {', '.join(TEMPLATES)}")
+    out_dir = out_dir.resolve()
+    if not allow_git and _inside_git_worktree(out_dir):
+        raise ValueError("refusing to write a decoy inside a git work tree (use --allow-git to override)")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    _restrict_owner_only(out_dir, directory=True)
+    target = out_dir / _TEMPLATE_FILES[template]
+    if target.exists():
+        raise ValueError(f"refusing to overwrite existing file: {target.name}")
+    cid, value = new_canary()
+    fd = os.open(str(target), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(render_decoy(template, value))
+    _restrict_owner_only(target)
+    reg = register_canary(cid, value, label or template, registry)
+    return {"canary_id": cid, "file": str(target), "registry": str(reg)}
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m scp.canary", description="Canary decoy files for SCP.")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    g = sub.add_parser("generate", help="write a decoy credential file and register its canary hash")
+    g.add_argument("--dir", required=True, help="directory to place the decoy in (outside git work trees)")
+    g.add_argument("--template", choices=TEMPLATES, default="env-bak")
+    g.add_argument("--label", default="")
+    g.add_argument("--registry", default=None)
+    g.add_argument("--allow-git", action="store_true")
+    c = sub.add_parser("check", help="report canary ids found in a file ('-' for stdin)")
+    c.add_argument("file")
+    c.add_argument("--registry", default=None)
+    ls = sub.add_parser("list", help="list registered canary ids (no canary strings)")
+    ls.add_argument("--registry", default=None)
+    a = parser.parse_args(argv)
+    reg = Path(a.registry) if a.registry else None
+    try:
+        if a.cmd == "generate":
+            out = generate_decoy(Path(a.dir), a.template, a.label, reg, a.allow_git)
+        elif a.cmd == "check":
+            text = sys.stdin.read() if a.file == "-" else Path(a.file).read_text(encoding="utf-8", errors="replace")
+            ids = find_canaries(text, load_registry(reg))
+            out = {"canary_touched": bool(ids), "canary_ids": ids}
+        else:
+            out = {"canary_ids": sorted(set(load_registry(reg).values()))}
+    except (OSError, ValueError) as e:
+        print(json.dumps({"error": str(e)}), file=sys.stderr)
+        return 1
+    print(json.dumps(out))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+
