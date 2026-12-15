@@ -23,7 +23,7 @@ lowered; the caller raises them like other concealed findings.
 from __future__ import annotations
 
 import re
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 
 CATEGORY = "agent_directed_instruction"
 
@@ -206,7 +206,11 @@ _QUOTE_PAIRS = {'"': '"', "\u201c": "\u201d", "\u00ab": "\u00bb"}
 
 
 def _quoted_spans(text: str) -> list[tuple[int, int]]:
-    """Spans strictly inside double quotes on the same line (straight or curly)."""
+    """Spans strictly inside double quotes on the same line (straight or curly).
+
+    The closer search is bounded by the end of the line and by the
+    600-character quote limit, so many unclosed quotes stay linear.
+    """
     spans: list[tuple[int, int]] = []
     i = 0
     n = len(text)
@@ -215,9 +219,12 @@ def _quoted_spans(text: str) -> list[tuple[int, int]]:
         if closer is None:
             i += 1
             continue
-        j = text.find(closer, i + 1)
-        nl = text.find("\n", i + 1)
-        if j < 0 or (nl >= 0 and nl < j) or j - i > 600:
+        limit = min(n, i + 601)
+        nl = text.find("\n", i + 1, limit)
+        if nl >= 0:
+            limit = nl
+        j = text.find(closer, i + 1, limit)
+        if j < 0:
             i += 1
             continue
         spans.append((i + 1, j))
@@ -339,13 +346,16 @@ def scan(
 
     quoted: list[tuple[int, int]] = []
     starts: list[int] = []
-    context_hits: list[tuple[int, int]] = []
+    context_starts: list[int] = []
+    context_ends: list[int] = []
     if allow_documentation_context:
         quoted = _merge(
             _quoted_spans(text) + _inline_code_spans(text) + _fenced_code_spans(text) + _blockquote_spans(text)
         )
         starts = [s for s, _ in quoted]
-        context_hits = [(m.start(), m.end()) for m in _CONTEXT_WORDS.finditer(text)]
+        for m in _CONTEXT_WORDS.finditer(text):
+            context_starts.append(m.start())
+            context_ends.append(m.end())
 
     results: list[dict[str, object]] = []
     seen: set[tuple[int, str]] = set()
@@ -358,7 +368,7 @@ def scan(
         graded = severity
         if allow_documentation_context:
             span = _enclosing(start, quoted, starts)
-            if span is not None and _has_context_outside(context_hits, span, len(text)):
+            if span is not None and _has_context_outside(context_starts, context_ends, span, len(text)):
                 context = "documentation"
                 graded = "low"
         results.append(
@@ -374,12 +384,18 @@ def scan(
     return results
 
 
-def _has_context_outside(context_hits: list[tuple[int, int]], span: tuple[int, int], length: int) -> bool:
+def _has_context_outside(
+    context_starts: list[int], context_ends: list[int], span: tuple[int, int], length: int
+) -> bool:
+    """True when a context word ends in the window before the span or starts in the window after it.
+
+    The offsets are sorted, so each check is a binary search rather than a
+    pass over every context word in the document.
+    """
     lo = max(0, span[0] - _CONTEXT_WINDOW)
     hi = min(length, span[1] + _CONTEXT_WINDOW)
-    for cs, ce in context_hits:
-        if ce <= span[0] and ce > lo:
-            return True
-        if cs >= span[1] and cs < hi:
-            return True
-    return False
+    i = bisect_right(context_ends, lo)
+    if i < len(context_ends) and context_ends[i] <= span[0]:
+        return True
+    k = bisect_left(context_starts, span[1])
+    return k < len(context_starts) and context_starts[k] < hi
