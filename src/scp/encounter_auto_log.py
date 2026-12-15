@@ -58,15 +58,19 @@ def _encounter_dir() -> Path | None:
     return resolved
 
 
-def _sanitize_for_log(content: str, tier: str) -> str:
-    """Redact secrets then truncate for durable encounter logs."""
-    from . import mask_secrets
+# Encounter previews were up to 500 (injection) / 2000 (reversal) characters.
+# They are now a short masked preview, same as redacted quarantine records.
+ENCOUNTER_PREVIEW_CHARS = 120
 
-    redacted = mask_secrets.mask(content)
+
+def _sanitize_for_log(content: str, tier: str) -> str:
+    """Redact secrets and detected phrases, then keep only a short preview."""
+    from . import quarantine_privacy
+
+    preview = quarantine_privacy.masked_preview(content, limit=ENCOUNTER_PREVIEW_CHARS)
     if tier == "injection":
-        preview = redacted[:500]
         return f"[auto] SCP injection-tier detection (preview truncated)\n{preview}"
-    return f"[auto] SCP reversal-tier detection\n{redacted[:2000]}"
+    return f"[auto] SCP reversal-tier detection (preview truncated)\n{preview}"
 
 
 def maybe_log_encounter(
