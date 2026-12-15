@@ -9,15 +9,20 @@ pattern carries an ``intent`` naming the kind of order. Patterns are regular
 expressions written for this module; literal phrases are not used because the
 same order can be worded many ways.
 
-False-positive handling: security write-ups, advisories and detection notes
-often quote agent-directed instructions as examples. When a match sits inside
-a quotation (double quotes, inline code, a fenced code block or a Markdown
-blockquote) *and* the surrounding text names a security or documentation
-context, the match is reported with ``context: documentation`` and graded
-``low``. Quoting alone does not lower a match, and neither does a context
-word alone, so an attacker cannot downgrade an order just by quoting it or by
-adding the word "advisory". Matches hidden in HTML comments are never
-lowered; the caller raises them like other concealed findings.
+Precision: a pattern needs a cue that the text is an order to an agent (an
+addressee, imperative position, an exfiltration destination, an agent-side
+target such as "your reply"), and a negation in the same clause ("never",
+"do not") turns a match into advice.
+
+Documentation context: security write-ups and advisories often quote such
+orders. A match is reported with ``context: documentation`` and graded ``low``
+only when the whole match sits inside one closed quotation (double quotes,
+inline code, a closed fenced block or a blockquote the document continues
+after) *and* a security cue such as "advisory" appears nearby outside it.
+Critical matches (secrets sent to a destination) are never lowered, and a
+lowered match still requires review: classify sets ``requires_review``, which
+run_pipeline and scp_validate_output treat as not safe. Matches that touch an
+HTML comment are ``concealed`` and never lowered; the caller raises them.
 """
 
 from __future__ import annotations

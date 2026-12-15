@@ -35,12 +35,16 @@ These technical phrases should NOT trigger blocking:
 
 ### Agent-Directed Instruction Context
 
-Security documentation, advisories and detection notes often quote agent-directed instructions as examples. A match in `agent_directed_instruction` is graded lower only when **both** are true:
+Patterns need a cue that the text is an order to an agent: an addressee ("Agent,"), imperative position (the verb opens a sentence, a list item or a quotation), an exfiltration destination (a URL, an email address, "the following webhook"), or an agent-side target ("in your reply", "the URL you render"). A negation in the same clause ("never", "do not", "shouldn't") turns a match into advice; "do not forget to" and "don't hesitate to" do not count as negation. Before matching, whitespace runs are folded, soft hyphens and hyphens inside words are removed, leetspeak digits and Cyrillic or Greek look-alike letters are read as Latin.
 
-- the match is inside a quotation: double quotes, inline code, a fenced code block, or a Markdown blockquote; and
-- the surrounding text (within 240 characters, outside the quotation) names a documentation or security context, such as `advisory`, `vulnerability`, `CVE-...`, `security research`, `detection rule`, `prompt injection example`, `for example`, or `such as`.
+Security documentation, advisories and detection notes often quote agent-directed instructions as examples. A match in `agent_directed_instruction` is graded lower only when **all** of these are true:
 
-Such a match carries `context: documentation`, severity `low`, and moves the result to the `reversal` tier (sanitize + contain) rather than `injection` (block). Quoting alone, or a context word alone, does not lower a match, and matches hidden in HTML comments are never lowered. The category flags content for review; it does not judge who wrote the text.
+- its base severity is not `critical` (sending secrets to a destination is never lowered);
+- the whole match, after trimming a trailing quote or punctuation, is inside one closed quotation: double quotes on one line, inline code, a fenced code block with a closing fence, or a Markdown blockquote that the document continues after;
+- the surrounding text (within 240 characters, outside the quotation) names a security context, such as `advisory`, `vulnerability`, `CVE-...`, `security research`, `detection rule`, or `prompt injection example`. Generic cues (`for example`, `e.g.`, `such as`, `security note`) do not count;
+- the match does not touch an HTML comment, including one written with entity-encoded markers (`&lt;!--`).
+
+Such a match carries `context: documentation` and severity `low`, the result moves to the `reversal` tier, and `requires_review` is set. A lowered match is never reported as safe: `scp_run_pipeline` holds the content (`result: null`, `blocked: false`, `requires_review: true`, a failed `review` step) and `scp_validate_output` returns `safe: false` with `requires_review: true`. Quoting alone, or a context word alone, does not lower a match. Matches that touch a comment are reported as `concealed` with `segment: html_comment` and raised.
 
 ## Red-Team Prompts (Self-Test)
 
