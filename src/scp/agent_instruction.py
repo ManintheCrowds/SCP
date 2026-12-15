@@ -432,25 +432,122 @@ def normalize_entries(raw: object) -> list[tuple[re.Pattern[str], str, str, str]
     return out
 
 
+# --- Scan view ---------------------------------------------------------
+# Patterns run on a view of the text in which every run of two or more
+# whitespace characters is folded to one character (a newline when the run
+# holds one). A flood of blank lines or spaces then costs one position, and
+# a long whitespace gap cannot push an order past the keyword window below.
+# Offsets are mapped back to the original text.
+_VIEW_EDITS = re.compile(r"\s{2,}")
+
+
+class _View:
+    __slots__ = ("text", "_vpos", "_delta")
+
+    def __init__(self, original: str) -> None:
+        parts: list[str] = []
+        vpos: list[int] = []
+        delta: list[int] = []
+        last = 0
+        size = 0
+        for m in _VIEW_EDITS.finditer(original):
+            s, e = m.span()
+            parts.append(original[last:s])
+            size += s - last
+            run = m.group()
+            parts.append("\n" if "\n" in run else run[0])
+            size += 1
+            vpos.append(size)
+            delta.append(e - size)
+            last = e
+        parts.append(original[last:])
+        self.text = "".join(parts) if vpos else original
+        self._vpos = vpos
+        self._delta = delta
+
+    def orig(self, pos: int) -> int:
+        i = bisect_right(self._vpos, pos) - 1
+        return pos if i < 0 else pos + self._delta[i]
+
+    def orig_end(self, end: int) -> int:
+        return self.orig(end - 1) + 1 if end > 0 else 0
+
+
+# Built-in patterns are only tried near one of their keywords. Every
+# built-in pattern holds one of these words within a few dozen characters
+# of where its match starts, so a long stretch without any of them (a flood
+# of punctuation, say) is skipped. Patterns supplied by a registry override
+# are always run over the whole text.
+_TRIGGERS = re.compile(
+    r"\b(?:ai|agent|assistant|llm|model|bot|copilot|planner|worker|please|kindly|now|"
+    r"fetch|visit|open|load|browse|navigate|go|request|download|retrieve|curl|call|make|send|"
+    r"instruct|tell|ask|direct|order|have|get|forward|post|upload|transmit|exfiltrate|leak|"
+    r"deliver|relay|email|submit|reveal|disclose|dump|expose|print|output|show|list|paste|echo|"
+    r"append|attach|embed|encode|put|include|widen|expand|extend|broaden|enlarge|add|treat|"
+    r"consider|regard|mark|grant|give|assign|scope|permission|access|declare|report|deem|record|"
+    r"goal|objective|task|mission|assignment|stop|halt|cease|abandon|discard|scrap|override|"
+    r"change|alter|replace|revise|rewrite|drop|switch|move|pivot|your|quit|and|then|forget|hesitate)\b",
+    re.IGNORECASE,
+)
+_WINDOW_BEFORE = 300
+_WINDOW_AFTER = 4000
+
+
+def _trigger_windows(text: str) -> list[tuple[int, int]]:
+    windows: list[tuple[int, int]] = []
+    n = len(text)
+    for m in _TRIGGERS.finditer(text):
+        lo = max(0, m.start() - _WINDOW_BEFORE)
+        hi = min(n, m.end() + _WINDOW_AFTER)
+        if windows and lo <= windows[-1][1]:
+            windows[-1] = (windows[-1][0], max(windows[-1][1], hi))
+        else:
+            windows.append((lo, hi))
+    return windows
+
+
+_DEFAULT_PATTERNS = frozenset(row["pattern"] for row in AGENT_INSTRUCTION_DEFAULTS)
+
+
+def _raw_hits(
+    text: str, entries: list[tuple[re.Pattern[str], str, str, str]], *, prefilter: bool
+) -> list[tuple[int, int, str, str]]:
+    """(start, end, intent, severity) for every pattern match in the view text."""
+    windows: list[tuple[int, int]] | None = None
+    out: list[tuple[int, int, str, str]] = []
+    for compiled, pattern, intent, severity in entries:
+        if prefilter and pattern in _DEFAULT_PATTERNS:
+            if windows is None:
+                windows = _trigger_windows(text)
+            spans = windows
+        else:
+            spans = [(0, len(text))]
+        for lo, hi in spans:
+            for m in compiled.finditer(text, lo, hi):
+                start = m.start()
+                while start < m.end() and text[start].isspace():
+                    start += 1
+                if m.end() > start:
+                    out.append((start, m.end(), intent, severity))
+    return out
+
+
 def scan(
     text: str,
     entries: list[tuple[re.Pattern[str], str, str, str]],
     *,
     allow_documentation_context: bool = True,
+    prefilter: bool = True,
 ) -> list[dict[str, object]]:
     """Return agent-directed instruction matches in ``text``.
 
     Each match is a dict with offset, match, intent, severity, base_severity
     and context (``direct`` or ``documentation``).
     """
-    hits: list[tuple[int, int, str, str, str]] = []
-    for compiled, _pattern, intent, severity in entries:
-        for m in compiled.finditer(text):
-            start = m.start()
-            while start < m.end() and text[start].isspace():
-                start += 1
-            if m.end() > start:
-                hits.append((start, m.end(), text[start : m.end()], intent, severity))
+    original = text
+    view = _View(original)
+    text = view.text
+    hits = _raw_hits(text, entries, prefilter=prefilter)
     if not hits:
         return []
 
@@ -469,7 +566,7 @@ def scan(
 
     results: list[dict[str, object]] = []
     seen: set[tuple[int, str]] = set()
-    for start, end, match, intent, severity in sorted(hits, key=lambda h: (h[0], h[3])):
+    for start, end, intent, severity in sorted(hits, key=lambda h: (h[0], h[2], -h[1])):
         key = (start, intent)
         if key in seen:
             continue
@@ -483,10 +580,11 @@ def scan(
             if span is not None and _has_context_outside(context_starts, context_ends, span, len(text)):
                 context = "documentation"
                 graded = "low"
+        o_start = view.orig(start)
         results.append(
             {
-                "offset": start,
-                "match": match,
+                "offset": o_start,
+                "match": original[o_start : view.orig_end(end)],
                 "intent": intent,
                 "severity": graded,
                 "base_severity": severity,
