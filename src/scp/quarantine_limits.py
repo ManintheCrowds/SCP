@@ -10,6 +10,8 @@ import uuid
 from collections.abc import Iterator
 from pathlib import Path
 
+from . import quarantine_privacy
+
 _ENV_MAX_CONTENT = "SCP_QUARANTINE_MAX_CONTENT_BYTES"
 _ENV_MAX_TOTAL = "SCP_QUARANTINE_MAX_TOTAL_BYTES"
 _ENV_RETENTION_DAYS = "SCP_QUARANTINE_RETENTION_DAYS_ON_WRITE"
@@ -196,7 +198,7 @@ def _restore_staged_paths(staged: list[tuple[Path, Path]]) -> None:
 def _cleanup_staged_paths(staged: list[tuple[Path, Path]]) -> None:
     for staged_path, _original_path in staged:
         try:
-            staged_path.unlink(missing_ok=True)
+            quarantine_privacy.thorough_delete(staged_path)
         except OSError:
             # The pair has already been moved out of quota/listing scope. Leaving
             # a hidden tombstone is safer than failing and rolling back the new
@@ -217,7 +219,7 @@ def _ensure_no_orphaned_staged_deletes(
 ) -> None:
     for staged_path in list(_iter_staged_delete_paths(qdir, layout_subdirs)):
         try:
-            staged_path.unlink(missing_ok=True)
+            quarantine_privacy.thorough_delete(staged_path)
         except OSError as exc:
             raise ValueError(
                 "staged quarantine cleanup failed; remove staged delete files "
