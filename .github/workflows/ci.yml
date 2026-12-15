@@ -24,6 +24,32 @@ jobs:
       - name: MCP contract v1 (pytest)
         run: pytest tests/test_mcp_contract_v1.py -v
 
+  # Full unit suite. Round 1 CI ran only test_mcp_contract_v1.py, so new tests
+  # (including tests/test_canary.py) never ran in CI.
+  unit:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install package with dev and optional antigen deps
+        # antigen/antigen-nostr bring coincurve, which test_setup_mycelium_nostr_key needs.
+        run: pip install -e ".[dev,antigen,antigen-nostr]"
+      - name: Canary tests (verbose)
+        run: pytest tests/test_canary.py -v
+      - name: Full test suite
+        # Deselected: the two vendored-contract hash tests expect the CRLF bytes of
+        # docs/contracts/scp_mcp_v1*.md and fail on every LF checkout (Linux CI and
+        # local runs alike, also on main). Fixing that is out of this PR's scope.
+        run: >-
+          pytest -q -rfE
+          --deselect tests/test_contract_document_hash.py::test_vendored_scp_mcp_v1_contract_sha256
+          --deselect tests/test_contract_document_hash.py::test_vendored_scp_mcp_v1_1_contract_sha256
+
   promptfoo-eval:
     runs-on: ubuntu-latest
     steps:
@@ -47,13 +73,13 @@ jobs:
 
   # Required status context for main branch protection. Must keep this job id as CI.
   CI:
-    needs: [contract, promptfoo-eval]
+    needs: [contract, unit, promptfoo-eval]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Gate on upstream jobs
         run: |
-          echo "contract=${{ needs.contract.result }} promptfoo-eval=${{ needs.promptfoo-eval.result }}"
-          if [ "${{ needs.contract.result }}" != "success" ] || [ "${{ needs.promptfoo-eval.result }}" != "success" ]; then
+          echo "contract=${{ needs.contract.result }} unit=${{ needs.unit.result }} promptfoo-eval=${{ needs.promptfoo-eval.result }}"
+          if [ "${{ needs.contract.result }}" != "success" ] || [ "${{ needs.unit.result }}" != "success" ] || [ "${{ needs.promptfoo-eval.result }}" != "success" ]; then
             exit 1
           fi
