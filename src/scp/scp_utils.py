@@ -18,6 +18,7 @@ from . import scp_limits
 from . import scp_structural
 from . import scp_semantic_judge
 from . import encounter_auto_log
+from . import canary
 
 _QUARANTINE_ID_RE = re.compile(r"^[a-f0-9-]{1,36}$")
 # Serializes commit+eviction so one write cannot delete another's just-committed pair.
@@ -103,6 +104,10 @@ def inspect(content: str, context: str | None = None) -> dict:
     result["structural"] = structural
 
     sanitize_input.reconcile_severity(result)
+
+    # Canary tripwire: registered decoy strings raise the tier to injection.
+    # Only canary ids are attached to the result.
+    result = canary.check_content(result, content)
 
     tier = result.get("tier", "clean")
     hook_meta = encounter_auto_log.maybe_log_encounter(content, tier)

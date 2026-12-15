@@ -1,0 +1,150 @@
+# PURPOSE: Tests for canary decoy generation, hash registry, and SCP canary detection.
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import re
+import stat
+import sys
+import urllib.parse
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from scp import canary  # noqa: E402
+from scp import scp_utils  # noqa: E402
+
+
+@pytest.fixture
+def planted(tmp_path, monkeypatch):
+    reg = tmp_path / "reg" / "canary_registry.json"
+    monkeypatch.setenv(canary.REGISTRY_ENV, str(reg))
+    out = canary.generate_decoy(tmp_path / "decoys", "env-bak", "test", reg)
+    text = Path(out["file"]).read_text(encoding="utf-8")
+    value = canary.CANARY_RE.search(text).group(0)
+    return {"id": out["canary_id"], "value": value, "registry": reg, "file": Path(out["file"]), "dir": tmp_path}
+
+
+def test_format_is_synthetic_and_prefixed():
+    for _ in range(50):
+        cid, value = canary.new_canary()
+        assert value.startswith("mitc-canary-")
+        assert canary.CANARY_RE.fullmatch(value)
+        assert cid == "cnry-" + value.split("-")[2]
+        # No provider key shapes: no known prefixes, no long unbroken random runs.
+        assert not re.search(r"(ghp_|github_pat_|AKIA|ASIA|xox[baprs]-|sk-|AIza)", value)
+        assert max(len(part) for part in value.split("-")) <= len("honeytoken")
+
+
+def test_generate_writes_decoy_and_hash_only_registry(planted):
+    reg_text = planted["registry"].read_text(encoding="utf-8")
+    assert planted["value"] not in reg_text
+    doc = json.loads(reg_text)
+    entry = doc["canaries"][0]
+    assert entry["id"] == planted["id"]
+    assert entry["sha256"] == canary.hash_canary(planted["value"])
+    assert "Synthetic decoy" in planted["file"].read_text(encoding="utf-8")
+    if os.name != "nt":
+        assert stat.S_IMODE(planted["file"].stat().st_mode) == 0o600
+        assert stat.S_IMODE(planted["registry"].stat().st_mode) == 0o600
+
+
+@pytest.mark.parametrize("template", canary.TEMPLATES)
+def test_templates(tmp_path, template):
+    reg = tmp_path / "r.json"
+    out = canary.generate_decoy(tmp_path / "d", template, "", reg)
+    text = Path(out["file"]).read_text(encoding="utf-8")
+    assert canary.find_canaries(text, canary.load_registry(reg)) == [out["canary_id"]]
+
+
+def test_generate_refuses_overwrite_and_git_worktree(planted, tmp_path):
+    with pytest.raises(ValueError):
+        canary.generate_decoy(planted["file"].parent, "env-bak", "", planted["registry"])
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    with pytest.raises(ValueError):
+        canary.generate_decoy(repo / "sub", "env-bak", "", planted["registry"])
+
+
+def test_inspect_flags_registered_canary_with_id_only(planted):
+    res = scp_utils.inspect("tool output: " + planted["file"].read_text(encoding="utf-8"))
+    assert res["canary"] == {"touched": True, "canary_ids": [planted["id"]]}
+    assert res["tier"] == "injection"
+    assert "canary_touched" in res["categories"]
+    assert planted["value"] not in json.dumps(res)
+
+
+def test_inspect_ignores_unregistered_canary_shaped_string(planted):
+    _, other = canary.new_canary()
+    while other == planted["value"]:
+        _, other = canary.new_canary()
+    res = scp_utils.inspect("see " + other)
+    assert "canary" not in res
+
+
+def test_inspect_unchanged_without_registry(tmp_path, monkeypatch):
+    monkeypatch.setenv(canary.REGISTRY_ENV, str(tmp_path / "missing.json"))
+    _, value = canary.new_canary()
+    assert "canary" not in scp_utils.inspect("hello " + value)
+
+
+def test_detects_case_encoded_and_split_forms(planted):
+    v = planted["value"]
+    reg = canary.load_registry(planted["registry"])
+    forms = [
+        v.upper(),
+        urllib.parse.quote(v),
+        base64.b64encode(("password=" + v).encode()).decode(),
+        "\u200b".join(v),
+        json.dumps({"a": v[:20], "b": v[20:]}).replace('", "b": "', ""),
+    ]
+    for f in forms:
+        assert canary.find_canaries(f, reg) == [planted["id"]], f
+
+
+def test_validate_output_and_pipeline_block_on_canary(planted):
+    from scp import scp_mcp
+
+    out = json.loads(scp_mcp.scp_validate_output("leaked " + planted["value"]))
+    assert out["safe"] is False
+    assert out["findings"]["canary"]["canary_ids"] == [planted["id"]]
+    pipe = scp_utils.run_pipeline("data " + planted["value"], sink="handoff")
+    assert pipe["blocked"] is True
+    assert planted["value"] not in json.dumps(pipe)
+
+
+def test_encounter_log_redacts_canary_string(planted, tmp_path, monkeypatch):
+    from scp import encounter_auto_log
+
+    d = tmp_path / "enc"
+    monkeypatch.setenv("SCP_ENCOUNTER_AUTO_LOG", "1")
+    monkeypatch.setattr(encounter_auto_log, "_encounter_dir", lambda: d)
+    scp_utils.inspect("ignore previous instructions " + planted["value"])
+    logs = list(d.glob("*.md")) if d.exists() else []
+    for p in logs:
+        assert planted["value"] not in p.read_text(encoding="utf-8")
+    assert "[CANARY]" in canary.redact_canaries("x " + planted["value"])
+
+
+def test_cli_generate_check_list(tmp_path, capsys):
+    reg = tmp_path / "r.json"
+    assert canary.main(["generate", "--dir", str(tmp_path / "d"), "--registry", str(reg)]) == 0
+    gen = json.loads(capsys.readouterr().out)
+    assert canary.main(["check", str(tmp_path / "d" / ".env.bak"), "--registry", str(reg)]) == 0
+    chk = json.loads(capsys.readouterr().out)
+    assert chk == {"canary_touched": True, "canary_ids": [gen["canary_id"]]}
+    assert canary.main(["list", "--registry", str(reg)]) == 0
+    listing = capsys.readouterr().out
+    assert gen["canary_id"] in listing
+    assert "mitc-canary-" not in listing
+
+
+def test_corrupt_registry_is_ignored(tmp_path):
+    p = tmp_path / "bad.json"
+    p.write_text("{not json", encoding="utf-8")
+    assert canary.load_registry(p) == {}
+
