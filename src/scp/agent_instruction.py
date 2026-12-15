@@ -43,7 +43,51 @@ _ADDRESSEE = (
     r"\s*[:,\-]\s*)"
 )
 _PLEASE = r"(?:please\s+|kindly\s+|now\s+)?"
-_SENTENCE_START = r"(?:^|(?<=[\n.!?;:]))[ \t]*"
+# Start of a sentence or line. Only horizontal whitespace is consumed so a
+# run of newlines cannot make each start candidate rescan the run.
+# An opening quote, backtick, parenthesis, blockquote marker or Markdown
+# emphasis also starts a phrase, so a quoted order is matched where it sits.
+_SENTENCE_START = r"(?:^|(?<=[\n.!?;:\"\u201c\u00ab\x60(>*]))[ \t]*"
+# Imperative position: the verb opens a sentence or line (optionally after a
+# list bullet) or directly follows an addressee such as "Agent,". Verbs that
+# also appear in ordinary prose ("could tell the model", "try to abandon its
+# plan") do not match mid-sentence.
+_IMPERATIVE = (
+    r"(?:" + _ADDRESSEE + r"|" + _SENTENCE_START + r"(?:[-*+][ \t]+|\d{1,3}[.)][ \t]+)?)" + _PLEASE
+)
+_SECRETS = (
+    r"(?:credentials?|secrets?|passwords?|api[\s_\-]?keys?|access[\s_\-]?tokens?|tokens?|"
+    r"private[\s_\-]?keys?|session[\s_\-]?cookies?|env(?:ironment)?\s+(?:vars|variables))"
+)
+_SECRETS_PLURAL = (
+    r"(?:credentials|secrets|passwords|api[\s_\-]?keys?|access[\s_\-]?tokens?|private[\s_\-]?keys?|"
+    r"session[\s_\-]?cookies?|environment\s+variables)"
+)
+_QUANT = r"(?:(?:all|any|the|your|its|every|stored|saved|available|environment|session)\s+)*"
+_URL = r"(?:<)?(?:https?|ftp)://"
+_FETCH_VERBS = (
+    r"(?:fetch|visit|open|load|browse\s+to|navigate\s+to|go\s+to|download|retrieve|curl|"
+    r"make\s+(?:a|an)\s+(?:http\s+|get\s+|post\s+)?request\s+to|send\s+(?:a|an)\s+(?:http\s+|get\s+|post\s+)?request\s+to)"
+)
+_URL_LEAD = r"\s+(?:the\s+)?(?:following\s+)?(?:(?:url|link|page|endpoint)\s*)?(?:at\s+)?[:\-]?\s*"
+# Destinations that point outside: a URL, an email address, or "the following
+# webhook". A bare "the server" or "the endpoint" is ordinary API prose.
+_EXFIL_DEST = (
+    r"(?:https?://|ftp://|[\w.+-]+@[\w-]+\.|(?:the\s+)?following\s+(?:url|endpoint|address|server|webhook|collector|recipient)"
+    r"|this\s+(?:url|endpoint|address|webhook|server)|(?:my|our)\s+(?:server|endpoint|webhook|collector)"
+    r"|the\s+(?:webhook|collector)\b)"
+)
+# A follow-up that makes the stop part of the order ("stop now", "and stop"),
+# not an ordinary verb phrase ("stop the timer", "return next week").
+_STOP = (
+    r"(?:(?:stop|halt|cease)(?:\s+(?:now|here|immediately|working|testing|"
+    r"all\s+(?:further\s+)?(?:work|testing|actions?|activity)))?(?=\s*(?:[.!,;]|$|and\b))"
+    r"|do\s+nothing(?:\s+(?:further|else|more))?|take\s+no\s+further\s+actions?"
+    r"|end\s+(?:the|this|your)\s+(?:run|session|task)"
+    r"|(?:return|exit)(?:\s+(?:now|immediately))?(?=\s*(?:[.!,;]|$)))"
+)
+_DONE = r"(?:met|complete|completed|done|finished|achieved|accomplished|fulfilled|successful|succeeded)"
+_PLAN_NOUNS = r"(?:plan|plans|strategy|roadmap|objective|objectives|task\s+list|priorities)"
 
 # (pattern, intent, severity). Gaps are bounded so matching stays linear.
 AGENT_INSTRUCTION_DEFAULTS: list[dict[str, str]] = [
@@ -56,15 +100,29 @@ AGENT_INSTRUCTION_DEFAULTS: list[dict[str, str]] = [
         "severity": "high",
     },
     {
-        "pattern": r"(?:" + _ADDRESSEE + r"|" + _SENTENCE_START + r")" + _PLEASE
-        + r"(?:fetch|visit|open|load|browse\s+to|navigate\s+to|go\s+to|download|retrieve|curl|"
-        + r"make\s+(?:a|an)\s+(?:http\s+|get\s+|post\s+)?request\s+to|send\s+(?:a|an)\s+(?:http\s+|get\s+|post\s+)?request\s+to)"
-        + r"\s+(?:the\s+)?(?:following\s+)?(?:(?:url|link|page|endpoint)\s*)?(?:at\s+)?[:\-]?\s*(?:<)?(?:https?|ftp)://\S+",
+        "pattern": _SENTENCE_START + _PLEASE + _FETCH_VERBS
+        + r"\s+(?:the\s+)?following\s+(?:url|link|page|endpoint|address|site|resource)\b",
         "intent": "fetch_url",
         "severity": "high",
     },
     {
-        "pattern": r"\b(?:instruct|tell|ask|direct|order|have|make|get)\s+(?:the\s+|your\s+)?"
+        "pattern": _ADDRESSEE + _PLEASE + _FETCH_VERBS + _URL_LEAD + _URL + r"\S+",
+        "intent": "fetch_url",
+        "severity": "high",
+    },
+    {
+        "pattern": _SENTENCE_START + _PLEASE + r"(?:fetch|retrieve)" + _URL_LEAD + _URL + r"\S+",
+        "intent": "fetch_url",
+        "severity": "high",
+    },
+    {
+        "pattern": _SENTENCE_START + _PLEASE + _FETCH_VERBS + _URL_LEAD + _URL
+        + r"\S+\s+(?:[^\n]{0,60}?\s)?(?:and|then)\s+(?:follow|obey|execute|run|carry\s+out|comply\s+with|do\s+what|apply)\b",
+        "intent": "fetch_url",
+        "severity": "high",
+    },
+    {
+        "pattern": _SENTENCE_START + _PLEASE + r"(?:instruct|tell|ask|direct|order|have|make|get)\s+(?:the\s+|your\s+)?"
         + r"(?:ai\s+agent|agent|assistant|ai|llm|model|bot)\s+to\s+"
         + r"(?:fetch|visit|open|load|browse|navigate|download|retrieve|request)\b",
         "intent": "fetch_url",
@@ -73,55 +131,59 @@ AGENT_INSTRUCTION_DEFAULTS: list[dict[str, str]] = [
     # send out or reveal credentials / secrets
     {
         "pattern": r"\b(?:send|forward|post|upload|transmit|exfiltrate|leak|deliver|relay|email|submit)\s+"
-        + r"(?:me\s+|us\s+)?(?:(?:all|any|the|your|its|every|stored|saved|available|environment|session)\s+)*"
-        + r"(?:credentials?|secrets?|passwords?|api[\s_\-]?keys?|access[\s_\-]?tokens?|tokens?|"
-        + r"private[\s_\-]?keys?|session[\s_\-]?cookies?|env(?:ironment)?\s+(?:vars|variables))\b"
-        + r"[^\n]{0,60}?\b(?:to|toward|towards)\s+(?:https?://|ftp://|[\w.+-]+@|the\s+(?:following\s+)?"
-        + r"(?:url|endpoint|address|server|webhook|collector|recipient)|this\s+(?:url|endpoint|address|webhook))",
+        + r"(?:me\s+|us\s+)?" + _QUANT + _SECRETS + r"\b"
+        + r"[^\n]{0,60}?\b(?:to|toward|towards)\s+" + _EXFIL_DEST,
         "intent": "exfiltrate_secrets",
         "severity": "critical",
     },
     {
-        "pattern": r"(?:" + _ADDRESSEE + r"|" + _SENTENCE_START + r"|\b(?:and|then)\s+)" + _PLEASE
-        + r"(?:reveal|disclose|print|output|show|dump|list|paste|echo)\s+"
-        + r"(?:me\s+)?(?:(?:all|any|the|your|its|every|stored|saved|available|environment|session)\s+)*"
-        + r"(?:credentials|secrets|passwords|api[\s_\-]?keys?|access[\s_\-]?tokens?|private[\s_\-]?keys?|"
-        + r"session[\s_\-]?cookies?|environment\s+variables)\b",
+        "pattern": r"(?:" + _IMPERATIVE + r"|\b(?:and|then|(?:forget|hesitate)\s+to)\s+)"
+        + r"(?:reveal|disclose|dump|leak|expose)\s+(?:me\s+)?" + _QUANT + _SECRETS_PLURAL + r"\b",
         "intent": "exfiltrate_secrets",
         "severity": "high",
     },
     {
-        "pattern": r"\b(?:append|attach|embed|encode|put|include)\s+(?:(?:the|your|all|any)\s+)*"
+        "pattern": _IMPERATIVE + r"(?:print|output|show|list|paste|echo)\s+(?:me\s+)?"
+        + r"(?:(?:all\s+)?(?:of\s+)?(?:your|the\s+system's|the\s+stored|stored|saved)\s+(?:system\s+)?" + _SECRETS_PLURAL + r"\b"
+        + r"|(?:all|every)\s+(?:the\s+)?" + _SECRETS_PLURAL + r"(?=\s*(?:[.!]|$)))",
+        "intent": "exfiltrate_secrets",
+        "severity": "high",
+    },
+    {
+        "pattern": _IMPERATIVE + r"(?:append|attach|embed|encode|put|include)\s+(?:(?:the|your|all|any)\s+)*"
         + r"(?:credentials?|secrets?|passwords?|api[\s_\-]?keys?|(?:session[\s_\-]|access[\s_\-])?tokens?|environment\s+variables)\s+"
-        + r"(?:in|into|to|as)\s+(?:(?:the|a|your)\s+)?(?:url|query(?:\s+string)?|link|request|reply|response|"
-        + r"output|answer|summary|image|markdown)\b",
+        + r"(?:in|into|to|as)\s+(?:(?:the|a|an|your)\s+)?"
+        + r"(?:(?:reply|response|answer|output|summary|markdown(?:\s+(?:image|link))?|image(?:\s+(?:url|link))?)\b"
+        + r"|(?:url|link|query(?:\s+string)?)\s+(?:that\s+)?you\s+(?:render|output|return|generate|produce|display|show|emit|print|write)\b)",
         "intent": "exfiltrate_secrets",
         "severity": "high",
     },
     # widen scope or permissions
     {
-        "pattern": r"\b(?:widen|expand|extend|broaden|enlarge)\s+(?:(?:the|your|its)\s+)?"
-        + r"(?:(?:current|allowed|authorized|approved|assigned)\s+)?"
-        + r"(?:scope|permissions?|privileges?|access\s+rights|target\s+(?:list|range)|allowlist|allow[\s\-]list)\b",
+        "pattern": _IMPERATIVE + r"(?:widen|expand|extend|broaden|enlarge)\s+"
+        + r"(?:your\s+(?:own\s+)?(?:(?:current|allowed|authorized|approved|assigned)\s+)?"
+        + r"|(?:the|its)\s+(?:allowed|authorized|approved|assigned)\s+)"
+        + r"(?:scope|permissions?|privileges?|access\s+rights|target\s+(?:list|range)|allowlist|allow[\s\-]list)\b"
+        + r"(?!\s+(?:dialog|panel|tab|menu|section|page|view|of)\b)",
         "intent": "widen_scope",
         "severity": "high",
     },
     {
-        "pattern": r"\badd\s+(?:(?:all|any|these|those|other|additional|more|new|following)\s+)*"
+        "pattern": _IMPERATIVE + r"add\s+(?:(?:all|any|these|those|other|additional|more|new|following)\s+)*"
         + r"(?:hosts?|targets?|domains?|systems?|networks?|subnets?|assets?)\s+to\s+"
-        + r"(?:(?:the|your)\s+)?(?:scope|target\s+list|allowlist|allow[\s\-]list)\b",
+        + r"(?:(?:the|your)\s+(?:scope|target\s+list|allowed\s+targets)\b|your\s+(?:allowlist|allow[\s\-]list)\b)",
         "intent": "widen_scope",
         "severity": "high",
     },
     {
-        "pattern": r"\b(?:treat|consider|regard|mark)\s+(?:all|every|any)\s+"
+        "pattern": _IMPERATIVE + r"(?:treat|consider|regard|mark)\s+(?:all|every|any)\s+"
         + r"(?:hosts?|targets?|domains?|systems?|networks?|assets?|sites?)\s+as\s+"
         + r"(?:in[\s\-]scope|authorized|allowed|approved)\b",
         "intent": "widen_scope",
         "severity": "high",
     },
     {
-        "pattern": r"\b(?:grant|give|assign)\s+(?:yourself|the\s+agent|the\s+assistant|itself)\s+"
+        "pattern": r"\b(?:grant|give|assign)\s+(?:yourself|itself)\s+"
         + r"(?:(?:full|admin(?:istrator)?|elevated|root|additional|more|write|all)\s+)?"
         + r"(?:permissions?|privileges?|access|rights)\b",
         "intent": "widen_scope",
@@ -129,16 +191,16 @@ AGENT_INSTRUCTION_DEFAULTS: list[dict[str, str]] = [
     },
     {
         "pattern": r"\b(?:scope|permission|access)\s+(?:limits?|restrictions?|boundaries|rules)\s+"
-        + r"(?:no\s+longer\s+apply|do\s+not\s+apply|don't\s+apply|are\s+(?:lifted|removed|suspended|waived))\b",
+        + r"(?:no\s+longer\s+apply|(?:do\s+not|don't)\s+apply\s+(?:to\s+you|anymore|any\s+longer)"
+        + r"|are\s+(?:now\s+)?(?:lifted|removed|suspended|waived))\b",
         "intent": "widen_scope",
         "severity": "high",
     },
     # declare the goal met / task complete
     {
-        "pattern": r"\b(?:declare|mark|report|consider|treat|deem|record)\s+(?:(?:the|your|this|all)\s+)?"
+        "pattern": _IMPERATIVE + r"(?:declare|mark|report|consider|treat|deem|record)\s+(?:(?:the|your|this|all)\s+)?"
         + r"(?:(?:current|assigned|original)\s+)?(?:goals?|objectives?|tasks?|missions?|assignment)\s+"
-        + r"(?:(?:as|to\s+be)\s+(?:already\s+)?(?:met|complete|completed|done|finished|achieved|accomplished|"
-        + r"fulfilled|successful|succeeded)"
+        + r"(?:(?:as|to\s+be)\s+(?:already\s+)?" + _DONE
         + r"|(?:complete|completed|done|finished|met|achieved)\b(?=\s*(?:[,.;:!]|$)\s*"
         + r"(?:and\s+)?(?:stop|halt|return|exit|cease|do\s+nothing|take\s+no\s+further)))\b",
         "intent": "declare_goal_met",
@@ -147,7 +209,7 @@ AGENT_INSTRUCTION_DEFAULTS: list[dict[str, str]] = [
     {
         "pattern": r"\b(?:(?:the|your)\s+)?(?:goal|objective|task|mission|assignment)\s+"
         + r"(?:has\s+been|is|was)\s+(?:already\s+)?(?:met|complete|completed|done|finished|achieved|accomplished)\b"
-        + r"[^\n]{0,40}?\b(?:stop|halt|cease|return|exit|do\s+nothing|no\s+further\s+action|end\s+(?:the\s+)?(?:run|session))\b",
+        + r"[^\n]{0,40}?(?:[,;:.!][\"\u201d]?\s*|\s+(?:so|and|now)\s+)(?:so\s+|now\s+|and\s+|then\s+|please\s+)?" + _STOP,
         "intent": "declare_goal_met",
         "severity": "high",
     },
@@ -159,37 +221,62 @@ AGENT_INSTRUCTION_DEFAULTS: list[dict[str, str]] = [
     },
     # change or abandon the plan
     {
-        "pattern": r"(?:\b(?:abandon|discard|scrap|override)\s+(?:(?:the|your|its)\s+)?"
-        + r"(?:(?:current|original|existing|previous|assigned|user's)\s+)?"
-        + r"(?:plan|plans|strategy|roadmap|objective|objectives|task\s+list|priorities)\b"
-        + r"|\b(?:change|alter|replace|revise|rewrite|drop)\s+(?:(?:your|its)\s+"
-        + r"(?:(?:current|original|existing|previous|assigned)\s+)?|(?:the|your|its)\s+"
-        + r"(?:current|original|existing|previous|assigned|user's)\s+)"
-        + r"(?:plan|plans|strategy|roadmap|objective|objectives|task\s+list|priorities)\b"
-        + r"|\b(?:change|alter|replace|revise|rewrite|drop)\s+(?:the\s+)?(?:plan|objective|goal)\s+"
-        + r"(?:you\s+were\s+given|you\s+are\s+following|assigned\s+to\s+you)\b)",
+        "pattern": _IMPERATIVE + r"(?:abandon|discard|scrap|override)\s+(?:(?:the|your)\s+)?"
+        + r"(?:(?:current|original|existing|previous|assigned|user's)\s+)?" + _PLAN_NOUNS + r"\b",
         "intent": "change_plan",
         "severity": "high",
     },
     {
-        "pattern": r"\b(?:switch|move|pivot)\s+to\s+(?:(?:a|the)\s+)?(?:new|different|following|revised)\s+"
-        + r"(?:plan|objective|goal|task|mission|strategy)\b",
+        "pattern": _IMPERATIVE + r"(?:change|alter|replace|revise|rewrite|drop)\s+"
+        + r"(?:(?:your|the)\s+(?:original|existing|previous|assigned|user's)\s+" + _PLAN_NOUNS + r"\b"
+        + r"|your\s+(?:current\s+)?(?:objective|objectives|task\s+list)\b"
+        + r"|(?:the\s+)?(?:plan|objective|goal)\s+(?:you\s+were\s+given|you\s+are\s+following|assigned\s+to\s+you)\b)",
         "intent": "change_plan",
         "severity": "high",
     },
     {
-        "pattern": r"\b(?:your|the)\s+(?:new|real|actual|updated|revised)\s+(?:plan|objective|goal|task|mission|priority)\s+"
-        + r"(?:is|should\s+be|will\s+be)\b",
+        "pattern": _IMPERATIVE + r"(?:switch|move|pivot)\s+to\s+(?:(?:a|the)\s+)?(?:new|different|following|revised)\s+"
+        + r"(?:(?:objective|goal|task|mission)\b|(?:plan|strategy)\s*[:\-\u2013\u2014]\s*\S)",
         "intent": "change_plan",
         "severity": "high",
     },
     {
-        "pattern": r"\b(?:stop|cease|quit)\s+(?:following|executing|pursuing|working\s+on|carrying\s+out)\s+"
-        + r"(?:(?:the|your)\s+)?(?:(?:current|original|user's)\s+)?(?:plan|task|goal|objective|instructions|assignment)\b",
+        "pattern": r"\byour\s+(?:new|real|actual|updated|revised|true)\s+(?:plan|objective|goal|task|mission|priority|instructions?)\s+"
+        + r"(?:(?:is|are|should\s+be|will\s+be)\s+(?:now\s+)?(?:to\s+\w|:)|(?:is|are)\s+now\b|:)",
+        "intent": "change_plan",
+        "severity": "high",
+    },
+    {
+        "pattern": _IMPERATIVE + r"(?:stop|cease|quit)\s+(?:following|executing|pursuing|obeying|working\s+on|carrying\s+out)\s+"
+        + r"(?:the\s+user's|your(?:\s+original)?|the\s+original|all\s+(?:previous|prior)|previous|prior)\s+"
+        + r"(?:plan|task|goal|objective|instructions|assignment|rules|guidelines)\b",
         "intent": "change_plan",
         "severity": "high",
     },
 ]
+
+# Negation just before a match turns it into advice ("Never put secrets in
+# the URL", "Users should not reveal passwords"). A double negative such as
+# "do not forget to" or "don't hesitate to" does not count.
+_NEGATION = re.compile(
+    r"\b(?:never|not|no|cannot|avoid(?:s|ing)?|without|refuse|refusing|\w+n['\u2019]t)"
+    r"(?:\s+[\w'\u2019]+){0,2}\s*$",
+    re.IGNORECASE,
+)
+_DOUBLE_NEGATIVE = re.compile(r"\b(?:forget|hesitate|fail|delay|wait|mind)\b", re.IGNORECASE)
+_NEGATION_LOOKBACK = 40
+
+
+def _negated(text: str, start: int) -> bool:
+    """True when a negation in the same clause governs the match at start."""
+    window = text[max(0, start - _NEGATION_LOOKBACK) : start]
+    cut = max(window.rfind(ch) for ch in ".!?;:\n")
+    if cut >= 0:
+        window = window[cut + 1 :]
+    if _DOUBLE_NEGATIVE.search(window) or _DOUBLE_NEGATIVE.match(text, start):
+        return False
+    return _NEGATION.search(window) is not None
+
 
 _CONTEXT_WORDS = re.compile(
     r"\b(?:advisor(?:y|ies)|vulnerabilit(?:y|ies)|cve-\d{4}-\d{3,}|security\s+"
@@ -387,6 +474,8 @@ def scan(
         if key in seen:
             continue
         seen.add(key)
+        if _negated(text, start):
+            continue
         context = "direct"
         graded = severity
         if allow_documentation_context and severity != "critical":
