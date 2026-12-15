@@ -383,14 +383,16 @@ def test_quarantine_retention_off_does_not_free_stale_bytes(tmp_path, monkeypatc
         tmp_path, "aaaaaaaa", "a" * 300, mtime=time.time() - 5 * 86400
     )
     before = _quota_bytes(tmp_path)
-    monkeypatch.setenv("SCP_QUARANTINE_MAX_CONTENT_BYTES", str(before))
-    monkeypatch.setenv("SCP_QUARANTINE_MAX_TOTAL_BYTES", str(before))
+    # The new entry fits on its own, but not next to the stale pair that retention-off keeps.
+    incoming = _incoming_quarantine_bytes("n" * 40)
+    monkeypatch.setenv("SCP_QUARANTINE_MAX_CONTENT_BYTES", "40")
+    monkeypatch.setenv("SCP_QUARANTINE_MAX_TOTAL_BYTES", str(before + incoming - 1))
 
     def fail_replace(src, dst):
         raise AssertionError(f"write attempted: {dst}")
 
     monkeypatch.setattr(os, "replace", fail_replace)
-    with pytest.raises(ValueError, match="SCP_QUARANTINE_MAX_TOTAL_BYTES"):
+    with pytest.raises(ValueError, match=r"^quarantine storage full \("):
         scp_utils.quarantine("n" * 40, reason="r", source="s")
     assert txt.is_file() and meta.is_file()
     assert _quota_bytes(tmp_path) == before
@@ -722,7 +724,7 @@ def test_concurrent_retention_writes_stay_within_quota(tmp_path, monkeypatch) ->
     assert all(not thread.is_alive() for thread in threads)
     assert len(results) == 1
     assert len(errors) == 3
-    assert all("SCP_QUARANTINE_MAX_TOTAL_BYTES" in item for item in errors)
+    assert all(item.startswith("quarantine storage full (") for item in errors)
     assert fresh_txt.is_file()
     assert not (tmp_path / "aaaaaaaa.txt").exists()
     assert (tmp_path / f"{results[0]}.txt").is_file()
