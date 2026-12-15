@@ -163,19 +163,45 @@ the check ran; exit 1 is any other error.
 A backup, sync or indexing job that reads a decoy and passes its content
 through SCP (or through local-proto's audit wrapper) will raise a decoy-touch
 alert. Copying decoys into backups or other machines also spreads the tripwire
-and weakens it. Exclude decoy files and the registry from those jobs:
+and weakens it. Copying the registry together with canary.key into a backup
+gives whoever holds that backup what they need to test guesses offline (see
+the threat model above).
 
-- git: add .env.bak, credentials-backup.txt, aws-credentials-backup and
-  canary_registry.json to .gitignore. The generator already refuses git work
-  trees by default.
-- restic: restic backup --exclude '.env.bak' --exclude 'credentials-backup.txt' --exclude 'aws-credentials-backup' --exclude 'canary_registry.json' ...
-- borg: borg create --exclude '**/credentials-backup.txt' --exclude '**/.env.bak' ...
-- rsync: rsync --exclude='.env.bak' --exclude='credentials-backup.txt' --exclude='aws-credentials-backup' --exclude='canary_registry.json' ...
-- Syncthing: add the same names to the folder's .stignore, so decoys are not
-  copied to other devices.
+Exclude these names from every backup, sync and indexing job: the decoys
+**.env.bak**, **credentials-backup.txt** and **aws-credentials-backup**, and
+the canary state **canary_registry.json**, **canary.key** and
+**canary_alerts.jsonl**.
+
+- git: add all six names to .gitignore. The generator already refuses git
+  work trees by default. Note that --allow-git plus git add -f would still
+  commit a decoy.
+- restic: restic backup --exclude '.env.bak' --exclude 'credentials-backup.txt' --exclude 'aws-credentials-backup' --exclude 'canary_registry.json' --exclude 'canary.key' --exclude 'canary_alerts.jsonl' ...
+- borg: borg create --exclude '**/.env.bak' --exclude '**/credentials-backup.txt' --exclude '**/aws-credentials-backup' --exclude '**/canary_registry.json' --exclude '**/canary.key' --exclude '**/canary_alerts.jsonl' ...
+- rsync: rsync --exclude='.env.bak' --exclude='credentials-backup.txt' --exclude='aws-credentials-backup' --exclude='canary_registry.json' --exclude='canary.key' --exclude='canary_alerts.jsonl' ...
+- Syncthing: add the same six names to the folder's .stignore, so decoys and
+  canary state are not copied to other devices.
 - Search indexers and secret scanners that run on a schedule: exclude the
   decoy paths, or expect alerts from them and record those paths as known.
 
 If a legitimate job must read a decoy, treat its alert as expected and note
 the job in your runbook. Do not remove the decoy quietly.
 
+### Client servers and client backups
+
+**Never place decoys on client servers, in client web roots, or in any path a
+client backup job covers.** Keep decoys, the registry and the key on your own
+machines only.
+
+- A decoy that lands in a client backup spreads the tripwire to storage you
+  do not control, can be restored onto other servers, and stays there after
+  you rotate it. Client backup jobs that read it can also raise confusing
+  alerts on their side.
+- Backups left on client servers are a known recurring problem. A decoy
+  inside one of those archives is one more file left behind on a client
+  machine.
+- Before you generate decoys under a folder, check that no client backup,
+  deploy or sync job includes it. If a client job must cover a folder that
+  holds decoys, add the exclusions above to that job and confirm with a dry
+  run that the decoys are skipped.
+- If a decoy did reach a client backup or server, remove it there, record
+  where it was, and treat that canary as burned: generate a new one.
