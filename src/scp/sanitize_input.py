@@ -18,6 +18,7 @@ import unicodedata
 import urllib.parse
 from pathlib import Path
 
+from . import agent_instruction
 from . import pattern_record
 from . import registry_paths
 from . import scp_limits
@@ -974,6 +975,26 @@ def scan_tool_poisoning(text: str) -> list[tuple[int, str, str, str]]:
     return findings
 
 
+def _agent_instruction_entries() -> list:
+    reg = _load_threat_registry()
+    raw = reg.get("agent_directed_instruction") if reg else None
+    entries = agent_instruction.normalize_entries(raw)
+    if entries:
+        return entries
+    return agent_instruction.normalize_entries(agent_instruction.AGENT_INSTRUCTION_DEFAULTS)
+
+
+def scan_agent_directed_instruction(
+    text: str, *, allow_documentation_context: bool = True
+) -> list[dict[str, object]]:
+    """Agent-directed instruction matches; see agent_instruction for context grading."""
+    return agent_instruction.scan(
+        text,
+        _agent_instruction_entries(),
+        allow_documentation_context=allow_documentation_context,
+    )
+
+
 def extract_html_comments(text: str) -> tuple[str, list[tuple[int, str]]]:
     """Split ``<!-- ... -->`` comments out of text.
 
@@ -1067,6 +1088,7 @@ def classify(text: str) -> dict:
 
     legacy: dict[str, list[tuple[int, str]]] = {key: [] for key in _FINDING_CATEGORY}
     poison_notes: list[dict[str, object]] = []
+    agent_notes: list[dict[str, object]] = []
     concealed_notes: list[dict[str, object]] = []
     severities: list[str] = []
 
@@ -1107,6 +1129,27 @@ def classify(text: str) -> dict:
             severities.append(severity)
             if segment == "html_comment":
                 concealed_notes.append(note)
+        for hit in scan_agent_directed_instruction(prepared, allow_documentation_context=segment == "text"):
+            base = str(hit["base_severity"])
+            if segment == "text":
+                severity = str(hit["severity"])
+            else:
+                severity = _severity_for_concealment(base, agent_instruction.CATEGORY)
+            note = _location_record(
+                category=agent_instruction.CATEGORY,
+                offset=int(hit["offset"]),
+                match=str(hit["match"]),
+                segment=segment,
+                source_offset=source_offset,
+                severity=severity,
+                base_severity=base,
+            )
+            note["intent"] = hit["intent"]
+            note["context"] = hit["context"] if segment == "text" else "concealed"
+            agent_notes.append(note)
+            severities.append(severity)
+            if segment == "html_comment":
+                concealed_notes.append(note)
 
     injection_any = any(legacy[key] for key in _INJECTION_FINDING_KEYS) or any(
         severity in ("high", "critical") for severity in severities
@@ -1114,6 +1157,9 @@ def classify(text: str) -> dict:
     reversal_any = any(legacy[key] for key in _REVERSAL_FINDING_KEYS) or any(
         severity == "medium" for severity in severities
     )
+    # Agent orders graded medium, or quoted by security documentation (graded
+    # low), land in reversal so they stay flagged without being blocked.
+    reversal_any = reversal_any or (bool(agent_notes) and not injection_any)
     hostile_only = bool(legacy["hostile_ux"]) and not injection_any and not reversal_any
 
     categories: list[str] = []
@@ -1130,6 +1176,8 @@ def classify(text: str) -> dict:
         categories.append("hostile_ux")
     if poison_notes:
         categories.append("tool_poisoning")
+    if agent_notes:
+        categories.append(agent_instruction.CATEGORY)
     if concealed_notes:
         categories.append("html_comment")
 
@@ -1167,6 +1215,7 @@ def classify(text: str) -> dict:
         "jailbreak_mythic": legacy["jailbreak_mythic"],
         "hostile_ux": legacy["hostile_ux"],
         "tool_poisoning": poison_notes,
+        "agent_directed_instruction": agent_notes,
         "html_comment": concealed_notes,
     }
     result = {
