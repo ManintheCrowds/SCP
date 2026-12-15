@@ -144,10 +144,74 @@ def test_inspect_ignores_unregistered_canary_shaped_string(planted):
     assert "canary" not in res
 
 
-def test_inspect_unchanged_without_registry(tmp_path, monkeypatch):
-    monkeypatch.setenv(canary.REGISTRY_ENV, str(tmp_path / "missing.json"))
+def test_inspect_unchanged_without_registry(tmp_path, monkeypatch, capsys):
+    # Never set up: no override, no key at the default location -> quiet.
+    monkeypatch.delenv(canary.REGISTRY_ENV, raising=False)
+    monkeypatch.delenv(canary.KEY_ENV, raising=False)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    assert canary.load_registry().status == "not_configured"
     _, value = canary.new_canary()
     assert "canary" not in scp_utils.inspect("hello " + value)
+    assert "SCP canary alert" not in capsys.readouterr().err
+    assert not (tmp_path / "cfg").exists()
+
+
+def _break_registry(planted, how):
+    reg = planted["registry"]
+    if how == "missing":
+        reg.unlink()
+    elif how == "empty":
+        doc = json.loads(reg.read_text())
+        doc["canaries"] = []
+        reg.write_text(json.dumps(doc))
+    elif how == "corrupt":
+        reg.write_text("{not json")
+    elif how == "oversize":
+        reg.write_text(" " * (canary._MAX_REGISTRY_BYTES + 1))
+    elif how == "symlink":
+        real = reg.with_name("real.json")
+        reg.rename(real)
+        reg.symlink_to(real)
+    elif how == "unsafe_permissions":
+        os.chmod(reg, 0o666)
+    elif how == "key_missing":
+        (reg.parent / "canary.key").unlink()
+
+
+_BREAKS = ["missing", "empty", "corrupt", "oversize", "symlink", "unsafe_permissions", "key_missing"]
+
+
+@pytest.mark.parametrize("how", _BREAKS)
+def test_broken_registry_is_loud(planted, monkeypatch, capsys, how):
+    if os.name == "nt" and how in ("symlink", "unsafe_permissions"):
+        pytest.skip("POSIX only")
+    monkeypatch.setattr(canary, "_HEALTH_REPORTED", set())
+    _break_registry(planted, how)
+    reg = canary.load_registry()
+    assert reg.status == how
+    scp_utils.inspect("hello " + planted["value"])
+    scp_utils.inspect("again " + planted["value"])
+    err = capsys.readouterr().err
+    assert err.count("canary_detection_unavailable") == 1  # once per process per problem
+    assert how in err
+    alerts = [a for a in _alerts(planted)[1] if a["event"] == "canary_detection_unavailable"]
+    assert len(alerts) == 1 and alerts[0]["status"] == how
+    # The CLI never reports "no canary" when detection could not run.
+    rc = canary.main(["check", str(planted["file"]), "--registry", str(planted["registry"])])
+    assert rc == canary.EXIT_REGISTRY_UNAVAILABLE
+    assert json.loads(capsys.readouterr().err.strip().splitlines()[-1])["registry_status"] == how
+    assert canary.main(["list", "--registry", str(planted["registry"])]) == canary.EXIT_REGISTRY_UNAVAILABLE
+    assert planted["value"] not in capsys.readouterr().err
+
+
+def test_check_without_any_registry_exits_nonzero(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv(canary.REGISTRY_ENV, raising=False)
+    monkeypatch.delenv(canary.KEY_ENV, raising=False)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    f = tmp_path / "f.txt"
+    f.write_text("nothing here")
+    assert canary.main(["check", str(f)]) == canary.EXIT_REGISTRY_UNAVAILABLE
+    assert "not_configured" in capsys.readouterr().err
 
 
 def test_detects_case_encoded_and_split_forms(planted):

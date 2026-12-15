@@ -243,6 +243,10 @@ def load_registry(path: Path | None = None, key_path: Path | None = None) -> Can
     try:
         st = os.lstat(p)
     except FileNotFoundError:
+        if path is None and not os.environ.get(REGISTRY_ENV) and not os.path.lexists(default_key_path(p)):
+            # Canaries were never set up here (no registry override, no key):
+            # nothing to report on every inspect. "check" still exits non-zero.
+            return bad("not_configured", f"no canary registry configured at {p}")
         return bad("missing", f"canary registry not found: {p}")
     except OSError as e:
         return bad("unreadable", f"canary registry unreadable: {e}")
@@ -451,6 +455,37 @@ def emit_alert(record: dict, registry: Path | None = None) -> None:
         pass
 
 
+_HEALTH_REPORTED: set[tuple[str, str]] = set()
+
+
+def report_registry_health(reg: CanaryRegistry) -> bool:
+    """Make a disabled detector loud. Returns True when detection is unavailable.
+
+    A missing, empty, corrupt, oversized, unsafe or mismatched registry (or key)
+    used to return an empty map and switch detection off silently. Now each
+    distinct problem raises one operator alert per process (stderr plus the
+    alert log). "not_configured" (never set up) stays quiet here.
+    """
+    if reg.ok:
+        return False
+    if reg.status == "not_configured":
+        return True
+    marker = (str(reg.path), reg.status)
+    if marker not in _HEALTH_REPORTED:
+        _HEALTH_REPORTED.add(marker)
+        emit_alert(
+            {
+                "event": "canary_detection_unavailable",
+                "severity": "critical",
+                "status": reg.status,
+                "detail": reg.detail,
+                "timestamp": _utc_now(),
+            },
+            reg.path,
+        )
+    return True
+
+
 def check_content(result: dict, content: str, context: str | None = None) -> dict:
     """Annotate an inspect result when content contains a registered canary.
 
@@ -463,6 +498,8 @@ def check_content(result: dict, content: str, context: str | None = None) -> dic
     """
     try:
         reg = load_registry()
+        if report_registry_health(reg):
+            return result
         ids = find_canaries(content, reg)
     except Exception:
         return result
@@ -541,6 +578,9 @@ def generate_decoy(
     return {"canary_id": cid, "file": str(target), "registry": str(reg)}
 
 
+EXIT_REGISTRY_UNAVAILABLE = 3
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m scp.canary", description="Canary decoy files for SCP.")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -564,12 +604,22 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if a.cmd == "generate":
             out = generate_decoy(Path(a.dir), a.template, a.label, reg, a.allow_git, key)
-        elif a.cmd == "check":
-            text = sys.stdin.read() if a.file == "-" else Path(a.file).read_text(encoding="utf-8", errors="replace")
-            ids = find_canaries(text, load_registry(reg, key))
-            out = {"canary_touched": bool(ids), "canary_ids": ids}
         else:
-            out = {"canary_ids": load_registry(reg, key).ids()}
+            loaded = load_registry(reg, key)
+            if not loaded.ok:
+                # Never report "no canary" when detection could not run.
+                report_registry_health(loaded)
+                print(
+                    json.dumps({"error": loaded.detail, "registry_status": loaded.status}),
+                    file=sys.stderr,
+                )
+                return EXIT_REGISTRY_UNAVAILABLE
+            if a.cmd == "check":
+                text = sys.stdin.read() if a.file == "-" else Path(a.file).read_text(encoding="utf-8", errors="replace")
+                ids = find_canaries(text, loaded)
+                out = {"canary_touched": bool(ids), "canary_ids": ids}
+            else:
+                out = {"canary_ids": loaded.ids()}
     except (OSError, ValueError) as e:
         print(json.dumps({"error": str(e)}), file=sys.stderr)
         return 1

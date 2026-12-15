@@ -126,8 +126,26 @@ edit. Remove an id from the list once the job that needed it is fixed.
 Results and logs carry **only canary ids, never the canary string**. The
 encounter auto-log replaces canary-shaped strings with [CANARY].
 
-With no registry, or an empty one, detection is off and inspect behaves as
-before. Unregistered strings with the canary shape are ignored.
+Unregistered strings with the canary shape are ignored.
+
+### Registry health: a disabled detector is loud
+
+If canaries were never set up (no SCP_CANARY_REGISTRY, no registry and no
+key at the default location), detection is off and inspect stays quiet.
+
+Once canaries are in use, any condition that stops detection raises an
+operator alert instead of failing silently: a missing registry (or one an
+override points to that does not exist), an empty, corrupt or over-1-MiB
+registry, a format 1 registry, a registry that is a symlink, not a regular
+file, not owned by the current user or group/world-writable, and a key that
+is missing, unsafe or does not match the registry's key_id. Each distinct
+problem gives one "canary_detection_unavailable" alert per process at
+critical severity, on stderr and in the alert log.
+
+The CLI never reports "no canary" when it could not look: check and list
+exit **3** with {"error": ..., "registry_status": ...} on stderr when the
+registry or key is unavailable (including "not_configured"). Exit 0 means
+the check ran; exit 1 is any other error.
 
 ## Keep backup and sync jobs away from decoys
 
