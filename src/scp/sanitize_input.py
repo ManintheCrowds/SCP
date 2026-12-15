@@ -1092,8 +1092,11 @@ def classify(text: str) -> dict:
     concealed_notes: list[dict[str, object]] = []
     severities: list[str] = []
 
+    visible_prepared = ""
     for segment, source_offset, raw in segments:
         prepared = _prepare_text_for_scan(raw)
+        if segment == "text":
+            visible_prepared = prepared
         for key, hits in _scan_finding_groups(raw, prepared).items():
             base = _base_severity_for_key(key)
             severity = base if segment == "text" else _severity_for_concealment(base, key)
@@ -1134,7 +1137,10 @@ def classify(text: str) -> dict:
     # comments included, so an order split by a comment or across adjacent
     # comments (or behind entity-encoded comment markers) is still found.
     # agent_instruction marks matches that touch a comment as concealed.
-    for hit in scan_agent_directed_instruction(_prepare_text_for_scan(text)):
+    # Without comments the visible segment is the whole text, so its prepared
+    # form is reused instead of preparing the text a second time.
+    agent_text = visible_prepared if len(segments) == 1 and not comments else _prepare_text_for_scan(text)
+    for hit in scan_agent_directed_instruction(agent_text):
         base = str(hit["base_severity"])
         concealed = hit["context"] == "concealed"
         if concealed:
