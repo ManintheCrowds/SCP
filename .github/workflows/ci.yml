@@ -24,6 +24,29 @@ jobs:
       - name: MCP contract v1 (pytest)
         run: pytest tests/test_mcp_contract_v1.py -v
 
+  # Full pytest suite. Before this job, CI ran only the contract test above, so new tests
+  # (for example the redacted-quarantine ones) never ran in CI.
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install package with dev and optional antigen deps
+        run: pip install -e ".[dev,antigen,antigen-nostr]"
+      - name: Full test suite
+        # The two vendored contract hash tests also fail on main: the expected hashes are
+        # of CRLF copies, so they fail on any LF checkout. Deselected until the OpenHarness
+        # sync updates them; every other test runs.
+        run: >-
+          pytest -q
+          --deselect tests/test_contract_document_hash.py::test_vendored_scp_mcp_v1_contract_sha256
+          --deselect tests/test_contract_document_hash.py::test_vendored_scp_mcp_v1_1_contract_sha256
+
   promptfoo-eval:
     runs-on: ubuntu-latest
     steps:
@@ -47,13 +70,13 @@ jobs:
 
   # Required status context for main branch protection. Must keep this job id as CI.
   CI:
-    needs: [contract, promptfoo-eval]
+    needs: [contract, tests, promptfoo-eval]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Gate on upstream jobs
         run: |
-          echo "contract=${{ needs.contract.result }} promptfoo-eval=${{ needs.promptfoo-eval.result }}"
-          if [ "${{ needs.contract.result }}" != "success" ] || [ "${{ needs.promptfoo-eval.result }}" != "success" ]; then
+          echo "contract=${{ needs.contract.result }} tests=${{ needs.tests.result }} promptfoo-eval=${{ needs.promptfoo-eval.result }}"
+          if [ "${{ needs.contract.result }}" != "success" ] || [ "${{ needs.tests.result }}" != "success" ] || [ "${{ needs.promptfoo-eval.result }}" != "success" ]; then
             exit 1
           fi

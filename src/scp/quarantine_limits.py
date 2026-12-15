@@ -10,6 +10,8 @@ import uuid
 from collections.abc import Iterator
 from pathlib import Path
 
+from . import quarantine_privacy
+
 _ENV_MAX_CONTENT = "SCP_QUARANTINE_MAX_CONTENT_BYTES"
 _ENV_MAX_TOTAL = "SCP_QUARANTINE_MAX_TOTAL_BYTES"
 _ENV_RETENTION_DAYS = "SCP_QUARANTINE_RETENTION_DAYS_ON_WRITE"
@@ -196,7 +198,7 @@ def _restore_staged_paths(staged: list[tuple[Path, Path]]) -> None:
 def _cleanup_staged_paths(staged: list[tuple[Path, Path]]) -> None:
     for staged_path, _original_path in staged:
         try:
-            staged_path.unlink(missing_ok=True)
+            quarantine_privacy.thorough_delete(staged_path)
         except OSError:
             # The pair has already been moved out of quota/listing scope. Leaving
             # a hidden tombstone is safer than failing and rolling back the new
@@ -217,7 +219,7 @@ def _ensure_no_orphaned_staged_deletes(
 ) -> None:
     for staged_path in list(_iter_staged_delete_paths(qdir, layout_subdirs)):
         try:
-            staged_path.unlink(missing_ok=True)
+            quarantine_privacy.thorough_delete(staged_path)
         except OSError as exc:
             raise ValueError(
                 "staged quarantine cleanup failed; remove staged delete files "
@@ -353,8 +355,14 @@ def validate_quarantine_write(
     *,
     layout_subdirs: frozenset[str],
     protected_pair: tuple[Path, str] | None = None,
+    stored_content_bytes: int | None = None,
 ) -> None:
     """Raise before any write that can never fit or cannot fit without eviction.
+
+    content_utf8_bytes is always checked against SCP_QUARANTINE_MAX_CONTENT_BYTES.
+    stored_content_bytes is how many payload bytes will actually be written
+    (0 for a redacted record, which stores no payload file); the total-size checks
+    count that instead of the full content size. It defaults to the content size.
 
     When eviction is disabled and retention is configured, bytes that retention
     would purge count as free space. This does not delete anything; the purge
@@ -376,7 +384,8 @@ def validate_quarantine_write(
             "SCP_QUARANTINE_MAX_CONTENT_BYTES must not exceed SCP_QUARANTINE_MAX_TOTAL_BYTES"
         )
 
-    incoming = content_utf8_bytes + meta_utf8_bytes
+    stored = content_utf8_bytes if stored_content_bytes is None else stored_content_bytes
+    incoming = stored + meta_utf8_bytes
     if incoming > max_t:
         raise ValueError(
             f"quarantine entry ({incoming} bytes) exceeds "
@@ -484,7 +493,8 @@ def prepare_quarantine_write(
             "SCP_QUARANTINE_MAX_CONTENT_BYTES must not exceed SCP_QUARANTINE_MAX_TOTAL_BYTES"
         )
 
-    incoming = content_utf8_bytes + meta_utf8_bytes
+    stored = content_utf8_bytes if stored_content_bytes is None else stored_content_bytes
+    incoming = stored + meta_utf8_bytes
     if incoming > max_t:
         raise ValueError(
             f"quarantine entry ({incoming} bytes) exceeds "

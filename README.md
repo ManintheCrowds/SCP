@@ -101,9 +101,13 @@ Consent and host-allowlist env vars, tool list, and `mcp.json` example: [docs/IN
 |----------|-------------|
 | `SCP_QUARANTINE_DIR` | Quarantine storage path (default: `./scp_quarantine`) |
 | `SCP_QUARANTINE_MAX_CONTENT_BYTES` | Max UTF-8 bytes per quarantined payload (default `1048576` = 1 MiB; hard cap 50 MiB) |
-| `SCP_QUARANTINE_MAX_TOTAL_BYTES` | Max total on-disk bytes for all quarantine pairs under `SCP_QUARANTINE_DIR` (default `104857600` = 100 MiB) |
+| `SCP_QUARANTINE_MAX_TOTAL_BYTES` | Max total on-disk bytes for all quarantine pairs under `SCP_QUARANTINE_DIR` (default `104857600` = 100 MiB). Only bytes actually written count: a redacted record counts its sidecar, not the payload size |
 | `SCP_QUARANTINE_RETENTION_DAYS_ON_WRITE` | If set (positive int), delete quarantine entries whose `.json` is older than this many days before each new write |
 | `SCP_QUARANTINE_EVICT_OLDEST_ON_PRESSURE` | When `1` (default), delete oldest-by-mtime entries if a new write would exceed the total cap; set `0` to fail with an error instead |
+| `SCP_QUARANTINE_RETAIN_FULL` | Off by default: quarantine stores a redacted record (keyed HMAC, tier, matched rules, no content preview unless `SCP_QUARANTINE_PREVIEWS=1`) and no payload file. Set `1` to also keep the full payload as `<id>.txt` |
+| `SCP_QUARANTINE_PREVIEWS` | Off by default: quarantine records, `scp_list_quarantine` and the encounter log carry no content text. Set `1` to store and return a short masked preview of clean content. **Masking is best effort and can miss secrets**; see docs/QUARANTINE_LIFECYCLE.md |
+| `SCP_QUARANTINE_PREVIEW_CHARS` | Length of the opt-in masked preview (default `64`, hard cap `256`) |
+| `SCP_QUARANTINE_HMAC_KEY_FILE` | Local HMAC key file (default: `.<folder>.scp_quarantine_hmac.key` beside the quarantine folder; created owner-only, never logged) |
 | `OLLAMA_BASE_URL` | For semantic judge: **origin only** (default `http://localhost:11434`). Allowed hosts: `localhost`, `127.0.0.1`, `::1`, plus comma-separated `OLLAMA_ALLOWED_HOSTS`. No path, query, or userinfo. HTTP redirects to another host are not followed. |
 | `OLLAMA_ALLOWED_HOSTS` | Optional extra hostnames/IPs (comma-separated, case-insensitive) allowed for `OLLAMA_BASE_URL` |
 | `OLLAMA_URL_STRICT` | Set to `1` to reject names that resolve to private or link-local addresses (mitigates some SSRF/DNS cases) |
