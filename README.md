@@ -112,6 +112,12 @@ Consent and host-allowlist env vars, tool list, and `mcp.json` example: [docs/IN
 | `SCP_SEMANTIC_JUDGE` | Set to `1` to enable semantic judge globally |
 | `SCP_MAX_INPUT_CHARS` | Maximum string length for `inspect`, `classify`, `sanitize`, `contain`, and `mask_secrets` (default `2000000`; hard ceiling `50000000`) |
 | `SCP_THREAT_REGISTRY_PATH` | Optional override path to the threat-registry JSON (default: packaged `src/scp/scp_threat_registry.json`) |
+| `SCP_CANARY_REGISTRY` | Canary registry path (default `~/.config/scp/canary_registry.json`; see [docs/CANARIES.md](docs/CANARIES.md)) |
+| `SCP_CANARY_KEY_FILE` | Canary HMAC key file (default `canary.key` next to the registry) |
+| `SCP_CANARY_ALERT_LOG` | Canary alert JSONL (default `canary_alerts.jsonl` next to the registry) |
+| `SCP_CANARY_BLOCK` | Set to `1` to **block** on a canary hit. Default (unset) is **flag only**: critical alert, no block, no tier change, matching local-proto audit_wrapper (flag-only) |
+
+**Canary policy:** a registered canary in scanned content is flagged by default: `canary_touched` at critical severity plus an operator alert (stderr and the alert log), without blocking. Blocking is opt-in with `SCP_CANARY_BLOCK=1`. This is the same flag-only behavior as local-proto audit_wrapper. See [docs/CANARIES.md](docs/CANARIES.md).
 
 **Trust:** Point Ollama only at hosts you control. On shared runners or CI, keep the semantic judge off unless required; use firewall rules so the process cannot reach sensitive internal subnets unless intended.
 

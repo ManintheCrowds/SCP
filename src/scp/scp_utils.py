@@ -18,6 +18,7 @@ from . import scp_limits
 from . import scp_structural
 from . import scp_semantic_judge
 from . import encounter_auto_log
+from . import canary
 
 _QUARANTINE_ID_RE = re.compile(r"^[a-f0-9-]{1,36}$")
 # Serializes commit+eviction so one write cannot delete another's just-committed pair.
@@ -103,6 +104,10 @@ def inspect(content: str, context: str | None = None) -> dict:
     result["structural"] = structural
 
     sanitize_input.reconcile_severity(result)
+
+    # Canary tripwire: a registered decoy string is flagged (critical alert);
+    # it blocks only when SCP_CANARY_BLOCK=1. Only canary ids are attached.
+    result = canary.check_content(result, content, context=context)
 
     tier = result.get("tier", "clean")
     hook_meta = encounter_auto_log.maybe_log_encounter(content, tier)
@@ -360,7 +365,10 @@ def run_pipeline(content: str, sink: str, options: dict | None = None) -> dict:
         blocked = True
         if options.get("quarantine_on_block"):
             try:
-                q = quarantine(content, reason="injection", source=sink)
+                # Never store a canary in quarantine: redact it (or withhold the
+                # payload if one may remain), then make both files owner-only.
+                q = quarantine(canary.redact_for_log(content), reason="injection", source=sink)
+                canary.restrict_quarantine_pair(q.get("path"))
             except (OSError, ValueError) as exc:
                 report["quarantine_error"] = str(exc)
                 steps.append(
