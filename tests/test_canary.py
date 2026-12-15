@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import re
@@ -38,6 +39,14 @@ def test_format_is_synthetic_and_prefixed():
         # No provider key shapes: no known prefixes, no long unbroken random runs.
         assert not re.search(r"(ghp_|github_pat_|AKIA|ASIA|xox[baprs]-|sk-|AIza)", value)
         assert max(len(part) for part in value.split("-")) <= len("honeytoken")
+        assert len(value.split("-")) == 3 + 12
+
+
+def test_word_list_gives_60_bits_and_tokenizes_uniquely():
+    words = canary.CANARY_WORDS
+    assert len(set(words)) == 32
+    assert not any(a != b and b.startswith(a) for a in words for b in words)
+    assert all(re.fullmatch(r"[a-z]+", w) for w in words)
 
 
 def test_generate_writes_decoy_and_hash_only_registry(planted):
@@ -46,11 +55,18 @@ def test_generate_writes_decoy_and_hash_only_registry(planted):
     doc = json.loads(reg_text)
     entry = doc["canaries"][0]
     assert entry["id"] == planted["id"]
-    assert entry["sha256"] == canary.hash_canary(planted["value"])
+    assert doc["version"] == 2 and doc["hash"] == "hmac-sha256"
+    key = canary.read_key(planted["registry"].parent / "canary.key")
+    assert entry["mac"] == canary.mac_canary(key, planted["value"])
+    assert doc["key_id"] == canary.key_id_for(key)
+    # No unkeyed digest of the canary is stored, so the registry alone cannot test guesses.
+    assert hashlib.sha256(planted["value"].encode()).hexdigest() not in reg_text
+    assert "sha256" not in entry
     assert "Synthetic decoy" in planted["file"].read_text(encoding="utf-8")
     if os.name != "nt":
         assert stat.S_IMODE(planted["file"].stat().st_mode) == 0o600
         assert stat.S_IMODE(planted["registry"].stat().st_mode) == 0o600
+        assert stat.S_IMODE((planted["registry"].parent / "canary.key").stat().st_mode) == 0o600
 
 
 @pytest.mark.parametrize("template", canary.TEMPLATES)
@@ -106,11 +122,12 @@ def test_detects_case_encoded_and_split_forms(planted):
         assert canary.find_canaries(f, reg) == [planted["id"]], f
 
 
-def test_detects_long_base64_with_prefix_deterministically():
+def test_detects_long_base64_with_prefix_deterministically(tmp_path):
     # Regression for the flaky form above: base64("password=" + canary) is often
     # longer than the shared decoder's 120-char cap. Check many fresh canaries.
+    key = canary.ensure_key(tmp_path / "k" / "canary.key")
     pairs = [canary.new_canary() for _ in range(200)]
-    reg = {canary.hash_canary(v): cid for cid, v in pairs}
+    reg = canary.CanaryRegistry(path=tmp_path, key=key, macs={canary.mac_canary(key, v): cid for cid, v in pairs})
     for cid, v in pairs:
         blob = base64.b64encode(("password=" + v).encode()).decode()
         assert canary.find_canaries(blob, reg) == [cid]
@@ -158,5 +175,49 @@ def test_cli_generate_check_list(tmp_path, capsys):
 def test_corrupt_registry_is_ignored(tmp_path):
     p = tmp_path / "bad.json"
     p.write_text("{not json", encoding="utf-8")
-    assert canary.load_registry(p) == {}
+    reg = canary.load_registry(p)
+    assert not reg and reg.status == "corrupt" and reg.macs == {}
+
+
+def test_v1_unkeyed_registry_is_refused_with_clear_message(tmp_path, planted):
+    old = tmp_path / "old" / "canary_registry.json"
+    old.parent.mkdir()
+    old.write_text(json.dumps({"version": 1, "hash": "sha256", "canaries": [
+        {"id": planted["id"], "sha256": hashlib.sha256(planted["value"].encode()).hexdigest()}]}))
+    os.chmod(old, 0o600)
+    reg = canary.load_registry(old)
+    assert reg.status == "unsupported_version"
+    assert "regenerate" in reg.detail
+    assert canary.find_canaries(planted["value"], reg) == []
+    with pytest.raises(ValueError, match="old format"):
+        canary.generate_decoy(tmp_path / "d2", "env-bak", "", old)
+
+
+def test_key_missing_or_mismatched_disables_match(planted, tmp_path):
+    key = planted["registry"].parent / "canary.key"
+    other = tmp_path / "other.key"
+    canary.ensure_key(other)
+    reg = canary.load_registry(planted["registry"], other)
+    assert reg.status == "key_mismatch"
+    assert canary.find_canaries(planted["value"], reg) == []
+    assert canary.load_registry(planted["registry"], tmp_path / "nope.key").status == "key_missing"
+    assert canary.find_canaries(planted["value"], canary.load_registry(planted["registry"], key)) == [planted["id"]]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX modes")
+def test_key_file_must_be_private_and_not_a_symlink(planted, tmp_path):
+    key = planted["registry"].parent / "canary.key"
+    os.chmod(key, 0o644)
+    assert canary.load_registry(planted["registry"]).status == "key_unsafe_permissions"
+    os.chmod(key, 0o600)
+    link = tmp_path / "link.key"
+    link.symlink_to(key)
+    assert canary.load_registry(planted["registry"], link).status == "key_symlink"
+
+
+def test_key_not_created_inside_git_worktree(tmp_path):
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    with pytest.raises(ValueError, match="git work tree"):
+        canary.ensure_key(repo / "canary.key")
 

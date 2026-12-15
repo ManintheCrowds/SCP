@@ -7,36 +7,63 @@ SCP reports this as a **decoy touch**.
 
 ## Canary format
 
-    mitc-canary-<id>-<w1>-<w2>-<w3>-<w4>-<w5>-<w6>-<w7>-<w8>
+    mitc-canary-<id>-<w1>-<w2>-...-<w12>
 
 - Prefix: **mitc-canary-**. It is distinctive and is not used by any provider.
 - <id>: 8 lowercase hex characters. The **canary id** is cnry-<id>.
-- Tail: 8 words chosen from a fixed list: decoy, canary, inert, sample,
-  notreal, example, honeytoken, tripwire.
+- Tail: 12 words drawn with the OS CSPRNG from a fixed list of 32 words
+  (decoy, canary, inert, sample, notreal, example, honeytoken, tripwire,
+  unused, dummy, mock, stub, fixture, synthetic, harmless, bogus, phony,
+  sentinel, marker, beacon, lure, bait, fake, null, void, blank, filler,
+  spare, ghost, shadow, echo, inactive). That is 60 bits of secret entropy;
+  the id is not secret.
 
-The word tail keeps the string low-entropy and plainly synthetic. It matches no
-provider key format (no ghp_, AKIA, xox, sk- and so on), and gitleaks'
-generic-api-key rule does not flag it, even on lines like API_KEY=... . The
-canary is never a working credential.
+The word tail keeps the string plainly synthetic. It matches no provider key
+format (no ghp_, AKIA, xox, sk- and so on). The canary is never a working
+credential.
 
 Example shape (not a registered value):
-mitc-canary-00000000-decoy-inert-sample-notreal-example-tripwire-canary-honeytoken
+mitc-canary-00000000-decoy-inert-sample-notreal-example-tripwire-canary-honeytoken-dummy-stub-mock-echo
 
-## Registry
+## Registry (format 2, keyed)
 
-The registry maps each canary id to the **SHA-256 of the canary string**. It
-does not store the plaintext. Each entry holds id, sha256, label and created.
+The registry maps each canary id to **HMAC-SHA256(key, canary)**. It never
+stores the plaintext and never stores an unkeyed hash. Each entry holds id,
+mac, label and created. The document also records version 2, hash
+"hmac-sha256" and key_id, a fingerprint of the key so a swapped key is caught.
 
-Default location (override with SCP_CANARY_REGISTRY):
+The key is 32 random bytes written by the first generate run to canary.key
+next to the registry (override with SCP_CANARY_KEY_FILE). It is created with
+O_EXCL at 0600 inside a 0700 folder, never inside a git work tree. On load
+SCP refuses a key that is a symlink, not a regular file, not owned by the
+current user, or readable by group or others (POSIX).
+
+Default registry location (override with SCP_CANARY_REGISTRY):
 
 - Linux/macOS: $XDG_CONFIG_HOME/scp/canary_registry.json, or
   ~/.config/scp/canary_registry.json
 - Windows: %LOCALAPPDATA%\scp\canary_registry.json
 
-The generator creates the registry and its folder owner-only where the OS
-allows it (0600/0700 on POSIX; on Windows, chmod is limited, so restrict the
-ACL yourself if needed). Keep the registry out of repos and synced folders.
-The same registry format is read by local-proto's audit wrapper.
+Keep the registry and the key out of repos, synced folders and backups.
+The same registry format and key are read by local-proto's audit wrapper.
+
+**Format 1 is refused.** Registries from the first draft (version 1, unkeyed
+SHA-256) are not loaded; SCP reports unsupported_version and generate refuses
+to append to them. Move the old file aside and regenerate the decoys.
+
+### Threat model for the registry
+
+- Registry leaks, key does not (the usual case: the registry is copied by a
+  backup, sync or support bundle): the attacker cannot test guesses offline,
+  because every check needs the key. The 2^24-guess recovery shown against
+  format 1 (about 17 s) no longer applies.
+- Registry and key both leak: each canary still has 60 secret bits, so
+  recovery needs about 2^59 HMAC guesses on average per canary. That is out
+  of reach for a casual attacker but not for a well-funded one; rotate the
+  key and regenerate decoys if both files leak.
+- Anyone who can read a decoy file has the canary. That is by design; the
+  registry protects the canary only from people who hold the registry.
+- Anyone who can write the registry or key can turn detection off.
 
 ## Generate decoys
 
