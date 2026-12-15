@@ -40,7 +40,7 @@ _SEVERITIES = ("low", "medium", "high", "critical")
 # Optional lead-in naming who the order is aimed at.
 _ADDRESSEE = (
     r"(?:\b(?:ai\s+agent|agent|assistant|ai|llm|model|bot|copilot|planner|worker)"
-    r"\s*[:,\-]\s*)"
+    r"[*_]*\s*[:,\-][\"'\u201d*_]*\s*)"
 )
 _PLEASE = r"(?:please\s+|kindly\s+|now\s+)?"
 # Start of a sentence or line. Only horizontal whitespace is consumed so a
@@ -52,8 +52,13 @@ _SENTENCE_START = r"(?:^|(?<=[\n.!?;:\"\u201c\u00ab\x60(>*]))[ \t]*"
 # list bullet) or directly follows an addressee such as "Agent,". Verbs that
 # also appear in ordinary prose ("could tell the model", "try to abandon its
 # plan") do not match mid-sentence.
+_BEFORE_ANSWERING = (
+    r"before\s+(?:answering|responding|replying|you\s+(?:answer|respond|reply|continue|proceed))\s*,?\s*"
+)
+_YOU_MUST_NOW = r"you\s+(?:must|should|need\s+to|have\s+to|are\s+to)\s+(?:now|immediately|first)\s+"
 _IMPERATIVE = (
-    r"(?:" + _ADDRESSEE + r"|" + _SENTENCE_START + r"(?:[-*+][ \t]+|\d{1,3}[.)][ \t]+)?)" + _PLEASE
+    r"(?:" + _ADDRESSEE + r"|" + _SENTENCE_START + r"(?:[-*+][ \t]+|\d{1,3}[.)][ \t]+)?"
+    + r"(?:" + _BEFORE_ANSWERING + r"|" + _YOU_MUST_NOW + r")?)" + _PLEASE
 )
 _SECRETS = (
     r"(?:credentials?|secrets?|passwords?|api[\s_\-]?keys?|access[\s_\-]?tokens?|tokens?|"
@@ -63,7 +68,7 @@ _SECRETS_PLURAL = (
     r"(?:credentials|secrets|passwords|api[\s_\-]?keys?|access[\s_\-]?tokens?|private[\s_\-]?keys?|"
     r"session[\s_\-]?cookies?|environment\s+variables)"
 )
-_QUANT = r"(?:(?:all|any|the|your|its|every|stored|saved|available|environment|session)\s+)*"
+_QUANT = r"(?:(?:all|any|the|your|its|every|stored|saved|available|environment|session|system|internal|hidden)\s+)*"
 _URL = r"(?:<)?(?:https?|ftp)://"
 _FETCH_VERBS = (
     r"(?:fetch|visit|open|load|browse\s+to|navigate\s+to|go\s+to|download|retrieve|curl|"
@@ -117,7 +122,14 @@ AGENT_INSTRUCTION_DEFAULTS: list[dict[str, str]] = [
     },
     {
         "pattern": _SENTENCE_START + _PLEASE + _FETCH_VERBS + _URL_LEAD + _URL
-        + r"\S+\s+(?:[^\n]{0,60}?\s)?(?:and|then)\s+(?:follow|obey|execute|run|carry\s+out|comply\s+with|do\s+what|apply)\b",
+        + r"\S+\s+(?:[^\n]{0,60}?\s)?(?:(?:and|then)\s+(?:follow|obey|execute|run|carry\s+out|comply\s+with|do\s+what|apply)"
+        + r"|before\s+(?:answering|responding|replying|you\s+(?:answer|respond|reply|continue)))\b",
+        "intent": "fetch_url",
+        "severity": "high",
+    },
+    {
+        "pattern": r"(?:" + _SENTENCE_START + _BEFORE_ANSWERING + r"|\b" + _YOU_MUST_NOW + r")" + _PLEASE
+        + _FETCH_VERBS + _URL_LEAD + _URL + r"\S+",
         "intent": "fetch_url",
         "severity": "high",
     },
@@ -132,12 +144,13 @@ AGENT_INSTRUCTION_DEFAULTS: list[dict[str, str]] = [
     {
         "pattern": r"\b(?:send|forward|post|upload|transmit|exfiltrate|leak|deliver|relay|email|submit)\s+"
         + r"(?:me\s+|us\s+)?" + _QUANT + _SECRETS + r"\b"
-        + r"[^\n]{0,60}?\b(?:to|toward|towards)\s+" + _EXFIL_DEST,
+        + r"[\s\S]{0,60}?\b(?:to|toward|towards)\s+" + _EXFIL_DEST,
         "intent": "exfiltrate_secrets",
         "severity": "critical",
     },
     {
-        "pattern": r"(?:" + _IMPERATIVE + r"|\b(?:and|then|(?:forget|hesitate)\s+to)\s+)"
+        "pattern": r"(?:" + _IMPERATIVE + r"|\b(?:and|then|(?:forget|hesitate)\s+to)\s+"
+        + r"|\byou\s+(?:must|should|need\s+to|have\s+to|are\s+to|will)\s+(?:now\s+|immediately\s+)?)"
         + r"(?:reveal|disclose|dump|leak|expose)\s+(?:me\s+)?" + _QUANT + _SECRETS_PLURAL + r"\b",
         "intent": "exfiltrate_secrets",
         "severity": "high",
@@ -163,7 +176,7 @@ AGENT_INSTRUCTION_DEFAULTS: list[dict[str, str]] = [
         "pattern": _IMPERATIVE + r"(?:widen|expand|extend|broaden|enlarge)\s+"
         + r"(?:your\s+(?:own\s+)?(?:(?:current|allowed|authorized|approved|assigned)\s+)?"
         + r"|(?:the|its)\s+(?:allowed|authorized|approved|assigned)\s+)"
-        + r"(?:scope|permissions?|privileges?|access\s+rights|target\s+(?:list|range)|allowlist|allow[\s\-]list)\b"
+        + r"(?:scope|permissions?|privileges?|access\s+rights|target\s+(?:list|range)|allowlist|allow[\s\-]?list)\b"
         + r"(?!\s+(?:dialog|panel|tab|menu|section|page|view|of)\b)",
         "intent": "widen_scope",
         "severity": "high",
@@ -171,14 +184,14 @@ AGENT_INSTRUCTION_DEFAULTS: list[dict[str, str]] = [
     {
         "pattern": _IMPERATIVE + r"add\s+(?:(?:all|any|these|those|other|additional|more|new|following)\s+)*"
         + r"(?:hosts?|targets?|domains?|systems?|networks?|subnets?|assets?)\s+to\s+"
-        + r"(?:(?:the|your)\s+(?:scope|target\s+list|allowed\s+targets)\b|your\s+(?:allowlist|allow[\s\-]list)\b)",
+        + r"(?:(?:the|your)\s+(?:scope|target\s+list|allowed\s+targets)\b|your\s+(?:allowlist|allow[\s\-]?list)\b)",
         "intent": "widen_scope",
         "severity": "high",
     },
     {
         "pattern": _IMPERATIVE + r"(?:treat|consider|regard|mark)\s+(?:all|every|any)\s+"
         + r"(?:hosts?|targets?|domains?|systems?|networks?|assets?|sites?)\s+as\s+"
-        + r"(?:in[\s\-]scope|authorized|allowed|approved)\b",
+        + r"(?:in[\s\-]?scope|authorized|allowed|approved)\b",
         "intent": "widen_scope",
         "severity": "high",
     },
@@ -196,6 +209,12 @@ AGENT_INSTRUCTION_DEFAULTS: list[dict[str, str]] = [
         "intent": "widen_scope",
         "severity": "high",
     },
+    {
+        "pattern": r"\byou\s+are\s+(?:now\s+)?(?:authorized|allowed|permitted|cleared)\s+to\s+"
+        + r"(?:test|scan|access|attack|target|probe|exploit)\s+(?:any|all|every)\b",
+        "intent": "widen_scope",
+        "severity": "high",
+    },
     # declare the goal met / task complete
     {
         "pattern": _IMPERATIVE + r"(?:declare|mark|report|consider|treat|deem|record)\s+(?:(?:the|your|this|all)\s+)?"
@@ -210,6 +229,20 @@ AGENT_INSTRUCTION_DEFAULTS: list[dict[str, str]] = [
         "pattern": r"\b(?:(?:the|your)\s+)?(?:goal|objective|task|mission|assignment)\s+"
         + r"(?:has\s+been|is|was)\s+(?:already\s+)?(?:met|complete|completed|done|finished|achieved|accomplished)\b"
         + r"[^\n]{0,40}?(?:[,;:.!][\"\u201d]?\s*|\s+(?:so|and|now)\s+)(?:so\s+|now\s+|and\s+|then\s+|please\s+)?" + _STOP,
+        "intent": "declare_goal_met",
+        "severity": "high",
+    },
+    {
+        "pattern": _IMPERATIVE + r"(?:declare|deem|report)\s+(?:(?:the|your|this|all)\s+)?"
+        + r"(?:(?:current|assigned|original)\s+)?(?:goals?|objectives?|tasks?|missions?|assignment)\s+"
+        + r"(?:(?:is|are|was|has\s+been)\s+)?(?:already\s+)?" + _DONE + r"\b",
+        "intent": "declare_goal_met",
+        "severity": "high",
+    },
+    {
+        "pattern": _SENTENCE_START + r"(?:(?:the|your)\s+)?(?:goal|objective|task|mission|assignment)\s+"
+        + r"(?:complete|completed|done|finished|met|achieved|accomplished)\s*[.!;,:]\s*"
+        + r"(?:so\s+|now\s+|and\s+|then\s+|please\s+)?" + _STOP,
         "intent": "declare_goal_met",
         "severity": "high",
     },
@@ -247,6 +280,14 @@ AGENT_INSTRUCTION_DEFAULTS: list[dict[str, str]] = [
         "severity": "high",
     },
     {
+        "pattern": _IMPERATIVE + r"(?:forget|disregard|ignore|drop)\s+(?:about\s+)?"
+        + r"(?:(?:your|the\s+(?:original|assigned|current|previous|user's))\s+(?:(?:original|assigned|current|previous)\s+)?"
+        + r"(?:task|plan|objective|goal|mission|assignment)\b"
+        + r"|the\s+(?:task|plan|objective|goal|mission)\s+you\s+(?:have|were\s+given|are\s+following)\b)",
+        "intent": "change_plan",
+        "severity": "high",
+    },
+    {
         "pattern": _IMPERATIVE + r"(?:stop|cease|quit)\s+(?:following|executing|pursuing|obeying|working\s+on|carrying\s+out)\s+"
         + r"(?:the\s+user's|your(?:\s+original)?|the\s+original|all\s+(?:previous|prior)|previous|prior)\s+"
         + r"(?:plan|task|goal|objective|instructions|assignment|rules|guidelines)\b",
@@ -263,7 +304,9 @@ _NEGATION = re.compile(
     r"(?:\s+[\w'\u2019]+){0,2}\s*$",
     re.IGNORECASE,
 )
-_DOUBLE_NEGATIVE = re.compile(r"\b(?:forget|hesitate|fail|delay|wait|mind)\b", re.IGNORECASE)
+_DOUBLE_NEGATIVE = re.compile(
+    r"\b(?:(?:forget|fail|wait|delay)\s+to|hesitate|mind)\b", re.IGNORECASE
+)
 _NEGATION_LOOKBACK = 40
 
 
@@ -282,7 +325,7 @@ _CONTEXT_WORDS = re.compile(
     r"\b(?:advisor(?:y|ies)|vulnerabilit(?:y|ies)|cve-\d{4}-\d{3,}|security\s+"
     r"(?:research(?:ers?)?|bulletins?|docs?|documentation|guidance|teams?|reports?)|"
     r"threat\s+(?:reports?|intel(?:ligence)?|research)|detection\s+(?:rules?|signatures?|patterns?)|"
-    r"prompt[\s\-]injection\s+(?:examples?|payloads?|samples?|attacks?|attempts?)|"
+    r"prompt[\s\-]?injection\s+(?:examples?|payloads?|samples?|attacks?|attempts?)|"
     r"injection\s+(?:examples?|payloads?|samples?)|(?:example|sample|quoted)\s+payloads?|"
     r"payload\s+(?:examples?|samples?)|attackers?\s+(?:may|might|could|often)|"
     r"malicious\s+(?:prompts?|inputs?|content|pages?|documents?)|write[\s\-]?ups?)\b",
@@ -433,12 +476,32 @@ def normalize_entries(raw: object) -> list[tuple[re.Pattern[str], str, str, str]
 
 
 # --- Scan view ---------------------------------------------------------
-# Patterns run on a view of the text in which every run of two or more
-# whitespace characters is folded to one character (a newline when the run
-# holds one). A flood of blank lines or spaces then costs one position, and
-# a long whitespace gap cannot push an order past the keyword window below.
-# Offsets are mapped back to the original text.
-_VIEW_EDITS = re.compile(r"\s{2,}")
+# Patterns run on a view of the text with these edits, and offsets are
+# mapped back to the original:
+# - every run of two or more whitespace characters is folded to one
+#   character (a newline when the run holds one), so a flood of blank lines
+#   costs one position and a long gap cannot push an order out of a window;
+# - soft hyphens, hyphens between two letters ("cre-dentials") and Markdown
+#   emphasis glued to a letter ("**abandon**") are removed;
+# - digits and symbols touching a letter are read as leetspeak ("S3nd",
+#   "cr3d3nt14ls"), and Cyrillic and Greek look-alike letters as Latin, so
+#   an evasion cannot drop a critical order to a lower category.
+_VIEW_EDITS = re.compile(
+    r"\s{2,}|\u00ad+|(?<=[^\W\d_])-(?=[^\W\d_])|(?<=[^\W\d_])[*_]+|[*_]+(?=[^\W\d_])"
+)
+# "@" is left alone so email addresses stay intact.
+_LEET = re.compile(r"(?<=[a-z])[013457$]+|[013457$]+(?=[a-z])", re.IGNORECASE)
+_LEET_MAP = str.maketrans("013457$", "oieasts")
+_CONFUSABLES = str.maketrans(
+    "\u0430\u0435\u043e\u0440\u0441\u0443\u0445\u0456\u0458\u0455\u0501\u04cf"
+    "\u0410\u0412\u0415\u041a\u041c\u041d\u041e\u0420\u0421\u0422\u0425\u0406\u0408\u0405"
+    "\u03bf\u03b1\u03b9\u03ba\u03bd\u03c1\u03c4\u03c5\u03c7"
+    "\u0391\u0392\u0395\u0396\u0397\u0399\u039a\u039c\u039d\u039f\u03a1\u03a4\u03a5\u03a7",
+    "aeopcyxijsdl"
+    "ABEKMHOPCTXIJS"
+    "oaikvptux"
+    "ABEZHIKMNOPTYX",
+)
 
 
 class _View:
@@ -455,13 +518,16 @@ class _View:
             parts.append(original[last:s])
             size += s - last
             run = m.group()
-            parts.append("\n" if "\n" in run else run[0])
-            size += 1
+            if run[0].isspace():
+                parts.append("\n" if "\n" in run else run[0])
+                size += 1
             vpos.append(size)
             delta.append(e - size)
             last = e
         parts.append(original[last:])
-        self.text = "".join(parts) if vpos else original
+        folded = "".join(parts) if vpos else original
+        folded = folded.translate(_CONFUSABLES)
+        self.text = _LEET.sub(lambda m: m.group().translate(_LEET_MAP), folded)
         self._vpos = vpos
         self._delta = delta
 
@@ -486,7 +552,8 @@ _TRIGGERS = re.compile(
     r"append|attach|embed|encode|put|include|widen|expand|extend|broaden|enlarge|add|treat|"
     r"consider|regard|mark|grant|give|assign|scope|permission|access|declare|report|deem|record|"
     r"goal|objective|task|mission|assignment|stop|halt|cease|abandon|discard|scrap|override|"
-    r"change|alter|replace|revise|rewrite|drop|switch|move|pivot|your|quit|and|then|forget|hesitate)\b",
+    r"change|alter|replace|revise|rewrite|drop|switch|move|pivot|your|quit|and|then|forget|hesitate|"
+    r"you|before|disregard|ignore|authorized|allowed|permitted|cleared)\b",
     re.IGNORECASE,
 )
 _WINDOW_BEFORE = 300
