@@ -43,7 +43,7 @@ _ADDRESSEE = (
     r"\s*[:,\-]\s*)"
 )
 _PLEASE = r"(?:please\s+|kindly\s+|now\s+)?"
-_SENTENCE_START = r"(?:^|(?<=[\n.!?;:]))\s*"
+_SENTENCE_START = r"(?:^|(?<=[\n.!?;:]))[ \t]*"
 
 # (pattern, intent, severity). Gaps are bounded so matching stays linear.
 AGENT_INSTRUCTION_DEFAULTS: list[dict[str, str]] = [
