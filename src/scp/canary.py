@@ -21,6 +21,8 @@ hashes them, and looks the hash up in the registry.
 from __future__ import annotations
 
 import argparse
+import base64
+import binascii
 import hashlib
 import hmac
 import json
@@ -168,8 +170,38 @@ def register_canary(canary_id: str, value: str, label: str, path: Path | None = 
     return p
 
 
+# Base64 for canary scans. SCP's shared decoder skips blobs over 120 chars,
+# which drops a base64-wrapped canary with a short prefix ("password=" + canary).
+_B64_BLOB_RE = re.compile(r"[A-Za-z0-9+/_-]{16,}={0,2}")
+_MAX_B64_BLOBS = 200
+_MAX_B64_BLOB_CHARS = 16_384
+
+
+def _decode_base64_blobs(text: str) -> str:
+    """Append the UTF-8 text of base64/base64url blobs (no 120-char cap)."""
+    extras: list[str] = []
+    for i, m in enumerate(_B64_BLOB_RE.finditer(text)):
+        if i >= _MAX_B64_BLOBS:
+            break
+        blob = m.group(0).rstrip("=")
+        if len(blob) > _MAX_B64_BLOB_CHARS or len(blob) % 4 == 1:
+            continue
+        blob = blob.replace("-", "+").replace("_", "/")
+        try:
+            raw = base64.b64decode(blob + "=" * ((4 - len(blob) % 4) % 4))
+        except (binascii.Error, ValueError):
+            continue
+        decoded = raw.decode("utf-8", errors="ignore")
+        if decoded:
+            extras.append(decoded)
+    return text + "\n" + "\n".join(extras) if extras else text
+
+
 def _scan_variants(text: str) -> list[str]:
     variants = [text]
+    decoded = _decode_base64_blobs(text)
+    if decoded != text:
+        variants.append(decoded)
     try:
         from . import sanitize_input
 

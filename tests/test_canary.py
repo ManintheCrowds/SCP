@@ -106,6 +106,18 @@ def test_detects_case_encoded_and_split_forms(planted):
         assert canary.find_canaries(f, reg) == [planted["id"]], f
 
 
+def test_detects_long_base64_with_prefix_deterministically():
+    # Regression for the flaky form above: base64("password=" + canary) is often
+    # longer than the shared decoder's 120-char cap. Check many fresh canaries.
+    pairs = [canary.new_canary() for _ in range(200)]
+    reg = {canary.hash_canary(v): cid for cid, v in pairs}
+    for cid, v in pairs:
+        blob = base64.b64encode(("password=" + v).encode()).decode()
+        assert canary.find_canaries(blob, reg) == [cid]
+        url_blob = base64.urlsafe_b64encode(("token: " + v).encode()).decode().rstrip("=")
+        assert canary.find_canaries(url_blob, reg) == [cid]
+
+
 def test_validate_output_and_pipeline_block_on_canary(planted):
     from scp import scp_mcp
 
