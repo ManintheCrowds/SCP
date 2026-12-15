@@ -188,21 +188,82 @@ def _strip_format_chars(text: str) -> str:
     return "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
 
 
-def masked_preview(content: str, limit: int | None = None) -> str:
-    """Short preview: secrets masked, detected override/reversal phrases redacted, truncated."""
+PREVIEW_WITHHELD = "[REDACTED: preview withheld, {tier} content]"
+
+
+def preview_tier(content: str, tier: str | None = None) -> str:
+    """Tier that decides whether a free-text preview may be stored.
+
+    tier is the caller's classify tier when it already has one. Clean content is
+    also run through the structural checks, the same ones inspect uses. Any error
+    counts as "unknown", which withholds the preview (fail closed).
+    """
+    from . import sanitize_input
+    from . import scp_structural
+
+    try:
+        if tier is None:
+            tier = str((sanitize_input.classify(content) or {}).get("tier", "unknown"))
+        if tier == "clean" and scp_structural.run_all(content).get("anomalies"):
+            tier = "reversal"
+    except Exception:
+        return "unknown"
+    return tier
+
+
+def _merge_spans(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    merged: list[tuple[int, int]] = []
+    for start, end in sorted(spans):
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def redact_phrase_spans(text: str, findings: list[tuple[int, str]]) -> str:
+    """Replace each detected phrase with one [REDACTED], merging overlapping or nested hits.
+
+    Replacing hits one by one at offsets taken from the original text garbles the
+    output and can leave original characters behind, so overlapping and adjacent
+    spans are merged first and each merged span is replaced once.
+    """
+    spans = [(pos, pos + len(phrase)) for pos, phrase in findings if phrase]
+    out: list[str] = []
+    last = 0
+    for start, end in _merge_spans(spans):
+        out.append(text[last:start])
+        out.append("[REDACTED]")
+        last = end
+    out.append(text[last:])
+    return "".join(out)
+
+
+def masked_preview(content: str, limit: int | None = None, *, tier: str | None = None) -> str:
+    """Short preview of clean content: secrets masked, phrases redacted, truncated.
+
+    Content that SCP flags (any tier other than clean, including structural
+    anomalies and classifier errors) gets no free-text preview at all, only a
+    fixed marker naming the tier. Category names, size and the keyed hash stay in
+    the record. This keeps disguised or encoded injection text (zero-width
+    characters, HTML entities, URL or base64 encoding, tool poisoning, path
+    traversal) out of the record, scp_list_quarantine and the encounter log,
+    instead of trying to blank every disguise.
+    """
     from . import mask_secrets
     from . import sanitize_input
 
     if limit is None:
         limit = preview_chars()
+    effective = preview_tier(content, tier)
+    if effective != "clean":
+        return PREVIEW_WITHHELD.format(tier=effective)
     # Drop zero-width and other format characters first, so a token split with them
-    # (for example AKIA\u200b...) is still one token when the secret patterns run.
+    # is still one token when the secret patterns run.
     text = _strip_format_chars(content)
     text = mask_secrets.mask(text)
     findings = sanitize_input.scan_override_phrases(text) + sanitize_input.scan_reversal_phrases(text)
-    findings.sort(key=lambda item: item[0], reverse=True)
-    for pos, phrase in findings:
-        text = text[:pos] + "[REDACTED]" + text[pos + len(phrase) :]
+    text = redact_phrase_spans(text, findings)
     text = "".join(ch if ch.isprintable() else " " for ch in text)
     text = " ".join(text.split())
     if len(text) > limit:

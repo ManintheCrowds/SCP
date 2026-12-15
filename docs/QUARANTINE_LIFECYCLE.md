@@ -32,7 +32,9 @@ By default quarantine does **not** keep the payload. Each entry is one `<id>.jso
 | `content_hmac` | `hmac-sha256:` keyed hash of the payload, so the same payload can be recognized again without storing it |
 | `content_bytes` | UTF-8 length of the payload |
 | `tier`, `matched_rules` | Detection tier and matched rule/category names (never the matched text) |
-| `preview` | Short preview after secret masking and phrase redaction (default 64 chars, `SCP_QUARANTINE_PREVIEW_CHARS`, hard cap 256) |
+| `preview` | Short preview after secret masking and phrase redaction, for clean content only (default 64 chars, `SCP_QUARANTINE_PREVIEW_CHARS`, hard cap 256) |
+
+**Previews only for clean content.** When SCP flags the content (any tier other than clean, a structural anomaly, or a classifier error), the record stores no free text: `preview` is the fixed marker `[REDACTED: preview withheld, <tier> content]`. Disguised or encoded injection (zero-width characters, HTML entities, URL or base64 encoding, tool-poisoning tags, path traversal) therefore never reaches the record, `scp_list_quarantine` or the encounter log, which gets the same marker. For clean content the preview drops zero-width and other format characters, masks secrets (including bare provider tokens such as AWS, GitHub, GitLab, Slack, Stripe, OpenAI and Google keys, JWTs and PEM private keys), and replaces overlapping phrase hits with a single `[REDACTED]`.
 
 No `<id>.txt` payload file is written for redacted entries.
 

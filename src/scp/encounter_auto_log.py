@@ -67,10 +67,12 @@ def _sanitize_for_log(content: str, tier: str) -> str:
     """Redact secrets and detected phrases, then keep only a short preview."""
     from . import quarantine_privacy
 
-    preview = quarantine_privacy.masked_preview(content, limit=ENCOUNTER_PREVIEW_CHARS)
+    # The hook only fires for injection/reversal content, so the preview is the fixed
+    # "withheld" marker: flagged text never reaches the log, masked or not.
+    preview = quarantine_privacy.masked_preview(content, limit=ENCOUNTER_PREVIEW_CHARS, tier=tier)
     if tier == "injection":
-        return f"[auto] SCP injection-tier detection (preview truncated)\n{preview}"
-    return f"[auto] SCP reversal-tier detection (preview truncated)\n{preview}"
+        return f"[auto] SCP injection-tier detection (preview withheld)\n{preview}"
+    return f"[auto] SCP reversal-tier detection (preview withheld)\n{preview}"
 
 
 def maybe_log_encounter(

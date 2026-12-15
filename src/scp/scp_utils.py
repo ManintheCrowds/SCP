@@ -254,7 +254,7 @@ def _quarantine_locked(
         "content_bytes": content_bytes,
         "tier": tier,
         "matched_rules": matched_rules,
-        "preview": quarantine_privacy.masked_preview(content),
+        "preview": quarantine_privacy.masked_preview(content, tier=tier),
     }
     meta_json = json.dumps(meta, indent=2)
     meta_bytes = len(meta_json.encode("utf-8"))
