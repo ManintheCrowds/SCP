@@ -365,7 +365,10 @@ def run_pipeline(content: str, sink: str, options: dict | None = None) -> dict:
         blocked = True
         if options.get("quarantine_on_block"):
             try:
-                q = quarantine(content, reason="injection", source=sink)
+                # Never store a canary in quarantine: redact it (or withhold the
+                # payload if one may remain), then make both files owner-only.
+                q = quarantine(canary.redact_for_log(content), reason="injection", source=sink)
+                canary.restrict_quarantine_pair(q.get("path"))
             except (OSError, ValueError) as exc:
                 report["quarantine_error"] = str(exc)
                 steps.append(

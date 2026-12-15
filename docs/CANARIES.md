@@ -133,6 +133,10 @@ holds a registered canary, the canary prefix (plain, reversed, rot13 or hex)
 or a run of canary words, for example the tail of a newline-split canary,
 the whole excerpt is replaced with "[excerpt withheld: possible canary]".
 
+scp_run_pipeline with quarantine_on_block applies the same redaction before
+it stores blocked content, and sets the stored payload and its metadata to
+0600, so quarantine never holds a canary in plaintext.
+
 Unregistered strings with the canary shape are ignored.
 
 ### Registry health: a disabled detector is loud

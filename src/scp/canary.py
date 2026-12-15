@@ -550,6 +550,16 @@ def redact_for_log(text: str) -> str:
     return redacted
 
 
+def restrict_quarantine_pair(content_path: str | None) -> None:
+    """Set a quarantine payload and its .json metadata to 0600 (best effort)."""
+    if not content_path:
+        return
+    path = Path(content_path)
+    for p in (path, path.with_suffix(".json")):
+        if p.is_file() and not p.is_symlink():
+            _restrict_owner_only(p)
+
+
 def block_enabled() -> bool:
     """Blocking on a canary hit is opt-in: SCP_CANARY_BLOCK=1. Default is flag only."""
     return os.environ.get(BLOCK_ENV, "").strip() == "1"
