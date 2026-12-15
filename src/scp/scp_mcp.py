@@ -119,11 +119,18 @@ def scp_purge_quarantine(quarantine_id: str | None = None, older_than_days: int 
 
 @mcp.tool()
 def scp_validate_output(content: str, tool_name: str | None = None) -> str:
-    """Validate tool output before use. Returns {safe, findings}."""
+    """Validate tool output before use. Returns {safe, requires_review, findings}.
+
+    safe is false for the injection tier and for content that requires
+    review (an agent-directed order that was lowered rather than blocked).
+    """
     try:
         result = scp_utils.inspect(content, context="tool_output")
         tier = result.get("tier", "clean")
-        return json.dumps({"safe": tier != "injection", "findings": result})
+        review = bool(result.get("requires_review"))
+        return json.dumps(
+            {"safe": tier != "injection" and not review, "requires_review": review, "findings": result}
+        )
     except Exception as e:
         return _err(e)
 

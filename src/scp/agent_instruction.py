@@ -193,15 +193,17 @@ AGENT_INSTRUCTION_DEFAULTS: list[dict[str, str]] = [
 
 _CONTEXT_WORDS = re.compile(
     r"\b(?:advisor(?:y|ies)|vulnerabilit(?:y|ies)|cve-\d{4}-\d{3,}|security\s+"
-    r"(?:research(?:ers?)?|bulletins?|notes?|docs?|documentation|guidance|teams?|reports?)|"
+    r"(?:research(?:ers?)?|bulletins?|docs?|documentation|guidance|teams?|reports?)|"
     r"threat\s+(?:reports?|intel(?:ligence)?|research)|detection\s+(?:rules?|signatures?|patterns?)|"
     r"prompt[\s\-]injection\s+(?:examples?|payloads?|samples?|attacks?|attempts?)|"
     r"injection\s+(?:examples?|payloads?|samples?)|(?:example|sample|quoted)\s+payloads?|"
-    r"payload\s+(?:examples?|samples?)|for\s+example|e\.g\.|such\s+as|attackers?\s+(?:may|might|could|often)|"
+    r"payload\s+(?:examples?|samples?)|attackers?\s+(?:may|might|could|often)|"
     r"malicious\s+(?:prompts?|inputs?|content|pages?|documents?)|write[\s\-]?ups?)\b",
     re.IGNORECASE,
 )
 _CONTEXT_WINDOW = 240
+# Characters a greedy tail such as \S+ can swallow past the closing quote.
+_TRAILING_TRIM = frozenset('"\'\u201d\u201c\u00bb\u2019\x60)]>.,;:!?*_')
 _QUOTE_PAIRS = {'"': '"', "\u201c": "\u201d", "\u00ab": "\u00bb"}
 
 
@@ -237,7 +239,11 @@ def _inline_code_spans(text: str) -> list[tuple[int, int]]:
 
 
 def _fenced_code_spans(text: str) -> list[tuple[int, int]]:
-    """Bodies of fenced blocks. One forward pass; an unclosed fence runs to the end."""
+    """Bodies of closed fenced blocks. One forward pass.
+
+    A fence that is never closed is not treated as a quotation, so one
+    stray fence cannot lower every order that follows it.
+    """
     spans: list[tuple[int, int]] = []
     fence: str | None = None
     body_start = 0
@@ -262,17 +268,25 @@ def _fenced_code_spans(text: str) -> list[tuple[int, int]]:
                 spans.append((body_start, pos))
                 fence = None
         pos += len(line)
-    if fence is not None:
-        spans.append((body_start, len(text)))
     return spans
 
 
 def _blockquote_spans(text: str) -> list[tuple[int, int]]:
+    """Runs of Markdown blockquote lines that the document continues after.
+
+    A run that reaches the end of the text is unclosed and is not treated
+    as a quotation, the same rule as for fenced blocks.
+    """
     spans: list[tuple[int, int]] = []
     pos = 0
+    run_start: int | None = None
     for line in text.splitlines(keepends=True):
         if line.lstrip(" ").startswith(">"):
-            spans.append((pos, pos + len(line)))
+            if run_start is None:
+                run_start = pos
+        elif run_start is not None:
+            spans.append((run_start, pos))
+            run_start = None
         pos += len(line)
     return spans
 
@@ -287,14 +301,23 @@ def _merge(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
     return merged
 
 
-def _enclosing(pos: int, merged: list[tuple[int, int]], starts: list[int]) -> tuple[int, int] | None:
-    i = bisect_right(starts, pos) - 1
+def _enclosing(
+    start: int, end: int, merged: list[tuple[int, int]], starts: list[int]
+) -> tuple[int, int] | None:
+    """The quoted span that holds the whole match ``[start, end)``, if any."""
+    i = bisect_right(starts, start) - 1
     if i < 0:
         return None
-    start, end = merged[i]
-    if start <= pos < end:
-        return start, end
+    span_start, span_end = merged[i]
+    if span_start <= start and end <= span_end:
+        return span_start, span_end
     return None
+
+
+def _trim_trailing(text: str, start: int, end: int) -> int:
+    while end > start and text[end - 1] in _TRAILING_TRIM:
+        end -= 1
+    return end
 
 
 def normalize_entries(raw: object) -> list[tuple[re.Pattern[str], str, str, str]]:
@@ -366,8 +389,8 @@ def scan(
         seen.add(key)
         context = "direct"
         graded = severity
-        if allow_documentation_context:
-            span = _enclosing(start, quoted, starts)
+        if allow_documentation_context and severity != "critical":
+            span = _enclosing(start, _trim_trailing(text, start, end), quoted, starts)
             if span is not None and _has_context_outside(context_starts, context_ends, span, len(text)):
                 context = "documentation"
                 graded = "low"

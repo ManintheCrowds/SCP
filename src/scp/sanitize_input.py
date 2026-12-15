@@ -1224,6 +1224,10 @@ def classify(text: str) -> dict:
         "risk_score": risk_score,
         "categories": categories,
         "severity": severity,
+        # An agent order that was not blocked (for example one lowered as a
+        # documentation quote) must be reviewed by a person; consumers must
+        # not report it as safe.
+        "requires_review": bool(agent_notes) and tier != "injection",
     }
     reconcile_severity(result)
     return result
