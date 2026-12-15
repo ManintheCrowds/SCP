@@ -101,7 +101,7 @@ Consent and host-allowlist env vars, tool list, and `mcp.json` example: [docs/IN
 |----------|-------------|
 | `SCP_QUARANTINE_DIR` | Quarantine storage path (default: `./scp_quarantine`) |
 | `SCP_QUARANTINE_MAX_CONTENT_BYTES` | Max UTF-8 bytes per quarantined payload (default `1048576` = 1 MiB; hard cap 50 MiB) |
-| `SCP_QUARANTINE_MAX_TOTAL_BYTES` | Max total on-disk bytes for all quarantine pairs under `SCP_QUARANTINE_DIR` (default `104857600` = 100 MiB) |
+| `SCP_QUARANTINE_MAX_TOTAL_BYTES` | Max total on-disk bytes for all quarantine pairs under `SCP_QUARANTINE_DIR` (default `104857600` = 100 MiB). Only bytes actually written count: a redacted record counts its sidecar, not the payload size |
 | `SCP_QUARANTINE_RETENTION_DAYS_ON_WRITE` | If set (positive int), delete quarantine entries whose `.json` is older than this many days before each new write |
 | `SCP_QUARANTINE_EVICT_OLDEST_ON_PRESSURE` | When `1` (default), delete oldest-by-mtime entries if a new write would exceed the total cap; set `0` to fail with an error instead |
 | `SCP_QUARANTINE_RETAIN_FULL` | Off by default: quarantine stores a redacted record (keyed HMAC, tier, matched rules, short masked preview for clean content; flagged content gets a "withheld" marker instead) and no payload file. Set `1` to also keep the full payload as `<id>.txt` |

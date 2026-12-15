@@ -264,6 +264,8 @@ def _quarantine_locked(
         meta_bytes,
         layout_subdirs=_ALLOWED_QUARANTINE_LAYOUTS,
         protected_pair=(qdir, qid),
+        # A redacted record writes no payload file, so only the sidecar counts.
+        stored_content_bytes=content_bytes if keep_full else 0,
     )
     try:
         if keep_full:
