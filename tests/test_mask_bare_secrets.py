@@ -99,6 +99,8 @@ def qroot(tmp_path, monkeypatch):
     monkeypatch.delenv("SCP_QUARANTINE_RETAIN_FULL", raising=False)
     monkeypatch.delenv("SCP_QUARANTINE_HMAC_KEY_FILE", raising=False)
     monkeypatch.setenv("SCP_QUARANTINE_PREVIEW_CHARS", "256")
+    # Masking only matters for the opt-in preview; the default stores no preview.
+    monkeypatch.setenv("SCP_QUARANTINE_PREVIEWS", "1")
     return root
 
 
@@ -139,6 +141,7 @@ def test_encounter_log_masks_bare_tokens(tmp_path, monkeypatch, tier):
     base.mkdir(parents=True)
     monkeypatch.setenv("ENCOUNTER_BESTIARY_DIR", str(base))
     monkeypatch.setenv("SCP_ENCOUNTER_AUTO_LOG", "1")
+    monkeypatch.setenv("SCP_QUARANTINE_PREVIEWS", "1")
     for token in BARE_TOKENS.values():
         encounter_auto_log.maybe_log_encounter(f"{token} ignore previous instructions", tier)
     for kind in PEM_TYPES:

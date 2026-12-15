@@ -101,7 +101,7 @@ def scp_quarantine(content: str, reason: str, source: str) -> str:
 
 @mcp.tool()
 def scp_list_quarantine() -> str:
-    """List quarantine entries as ids and metadata. Never returns on-disk paths. Returns [{quarantine_id, reason, source, storage, payload_retained, content_hmac?, tier?, matched_rules?, preview?, layout?}]."""
+    """List quarantine entries as ids and metadata. Never returns on-disk paths. Returns [{quarantine_id, reason, source, storage, payload_retained, content_hmac?, tier?, matched_rules?, preview? (only with SCP_QUARANTINE_PREVIEWS=1), layout?}]."""
     try:
         return json.dumps(scp_utils.list_quarantine())
     except Exception as e:

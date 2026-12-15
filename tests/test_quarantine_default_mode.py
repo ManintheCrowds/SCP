@@ -54,8 +54,9 @@ def _record_bytes(content: str, *, reason: str = "r", source: str = "s") -> int:
         "content_bytes": len(content.encode("utf-8")),
         "tier": tier,
         "matched_rules": rules,
-        "preview": quarantine_privacy.masked_preview(content, tier=tier),
     }
+    if quarantine_privacy.previews_enabled():
+        meta["preview"] = quarantine_privacy.masked_preview(content, tier=tier)
     return len(json.dumps(meta, indent=2).encode("utf-8"))
 
 

@@ -50,6 +50,8 @@ def qroot(tmp_path, monkeypatch):
     monkeypatch.delenv("SCP_QUARANTINE_RETAIN_FULL", raising=False)
     monkeypatch.delenv("SCP_QUARANTINE_HMAC_KEY_FILE", raising=False)
     monkeypatch.setenv("SCP_QUARANTINE_PREVIEW_CHARS", "256")
+    # This file tests the opt-in preview path; the default stores no preview at all.
+    monkeypatch.setenv("SCP_QUARANTINE_PREVIEWS", "1")
     return root
 
 
@@ -82,6 +84,7 @@ def test_disguised_injection_not_in_encounter_log(tmp_path, monkeypatch, name):
     base.mkdir(parents=True)
     monkeypatch.setenv("ENCOUNTER_BESTIARY_DIR", str(base))
     monkeypatch.setenv("SCP_ENCOUNTER_AUTO_LOG", "1")
+    monkeypatch.setenv("SCP_QUARANTINE_PREVIEWS", "1")
     content, leaks = DISGUISED[name]
     result = scp_utils.inspect(content)
     assert result.get("encounter_auto_log")

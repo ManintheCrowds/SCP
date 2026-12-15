@@ -81,10 +81,12 @@ def test_default_record_has_keyed_hash_tier_rules_preview(qroot):
     assert "override_phrases" in meta["matched_rules"]
     assert meta["content_bytes"] == len(PAYLOAD.encode("utf-8"))
     assert meta["storage"] == "redacted"
-    assert isinstance(meta["preview"], str)
+    # Free-text previews are opt-in (SCP_QUARANTINE_PREVIEWS); none by default.
+    assert "preview" not in meta
 
 
-def test_preview_is_short_and_masked(qroot):
+def test_preview_is_short_and_masked(qroot, monkeypatch):
+    monkeypatch.setenv("SCP_QUARANTINE_PREVIEWS", "1")
     out = scp_utils.quarantine(PAYLOAD, reason="injection", source="test")
     preview = _meta(qroot, out["quarantine_id"])["preview"]
     assert "SyntheticPass123" not in preview

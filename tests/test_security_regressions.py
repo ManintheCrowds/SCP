@@ -305,7 +305,11 @@ def _incoming_quarantine_bytes(content: str, *, reason: str = "r", source: str =
             "content_bytes": len(content.encode("utf-8")),
             "tier": tier,
             "matched_rules": matched_rules,
-            "preview": scp_utils.quarantine_privacy.masked_preview(content),
+            **(
+                {"preview": scp_utils.quarantine_privacy.masked_preview(content, tier=tier)}
+                if scp_utils.quarantine_privacy.previews_enabled()
+                else {}
+            ),
         },
         indent=2,
     )

@@ -254,8 +254,10 @@ def _quarantine_locked(
         "content_bytes": content_bytes,
         "tier": tier,
         "matched_rules": matched_rules,
-        "preview": quarantine_privacy.masked_preview(content, tier=tier),
     }
+    # Free-text previews are opt-in: by default the record holds no content text.
+    if quarantine_privacy.previews_enabled():
+        meta["preview"] = quarantine_privacy.masked_preview(content, tier=tier)
     meta_json = json.dumps(meta, indent=2)
     meta_bytes = len(meta_json.encode("utf-8"))
     quarantine_limits.validate_quarantine_write(
@@ -329,9 +331,13 @@ def list_quarantine() -> list[dict]:
                     "storage": storage,
                     "payload_retained": content_path.is_file(),
                 }
-                for key in ("content_hmac", "content_bytes", "tier", "matched_rules", "preview"):
+                for key in ("content_hmac", "content_bytes", "tier", "matched_rules"):
                     if key in meta:
                         entry[key] = meta[key]
+                # A preview stored earlier (or while opted in) is only returned while
+                # previews are enabled, so turning them off also hides old ones.
+                if "preview" in meta and quarantine_privacy.previews_enabled():
+                    entry["preview"] = meta["preview"]
                 if pair_dir != root:
                     entry["layout"] = pair_dir.name
                 entries.append(entry)

@@ -21,6 +21,7 @@ KEY_BYTES = 32
 _KEY_ENV = "SCP_QUARANTINE_HMAC_KEY_FILE"
 _RETAIN_FULL_ENV = "SCP_QUARANTINE_RETAIN_FULL"
 _PREVIEW_ENV = "SCP_QUARANTINE_PREVIEW_CHARS"
+_PREVIEWS_ENV = "SCP_QUARANTINE_PREVIEWS"
 _DEFAULT_PREVIEW_CHARS = 64
 _HARD_MAX_PREVIEW_CHARS = 256
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
@@ -180,6 +181,18 @@ def keyed_hash(key: bytes, content: str) -> str:
 
 
 # --- previews -----------------------------------------------------------------
+
+
+def previews_enabled() -> bool:
+    """Free-text previews are opt-in (SCP_QUARANTINE_PREVIEWS=1/true/yes/on).
+
+    Off by default: records, scp_list_quarantine and the encounter log carry
+    metadata only (tier, rule names, size, keyed hash), never content text.
+    Secret masking is best effort and cannot recognise every credential format,
+    so a preview can still expose a secret. Even when enabled, previews of
+    content SCP flags stay withheld.
+    """
+    return os.environ.get(_PREVIEWS_ENV, "").strip().lower() in _TRUTHY
 
 
 def _strip_format_chars(text: str) -> str:
