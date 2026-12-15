@@ -110,6 +110,19 @@ tier to injection, so scp_run_pipeline blocks the content and
 scp_validate_output returns safe: false, and the alert records action
 "block".
 
+### Human override for blocks
+
+When blocking is on, an operator can release specific canaries without
+turning blocking off: set **SCP_CANARY_ALLOW** to a comma-separated list of
+canary ids (for example the decoy a known backup job reads). A hit whose ids
+are all on the list is not blocked; the result and the alert record action
+"allowed", so the touch is still reported. A hit that includes any id not on
+the list still blocks. The list has no effect in the default flag mode.
+
+Set SCP_CANARY_BLOCK and SCP_CANARY_ALLOW in the SCP server's launch
+configuration, which an operator controls, not in anything an agent can
+edit. Remove an id from the list once the job that needed it is fixed.
+
 Results and logs carry **only canary ids, never the canary string**. The
 encounter auto-log replaces canary-shaped strings with [CANARY].
 

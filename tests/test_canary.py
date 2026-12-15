@@ -115,6 +115,27 @@ def test_inspect_flags_registered_canary_with_id_only(planted, monkeypatch, caps
     assert "SCP canary alert" in err and planted["id"] in err and planted["value"] not in err
 
 
+def test_operator_allow_overrides_block_but_still_alerts(planted, monkeypatch, tmp_path):
+    monkeypatch.setenv(canary.BLOCK_ENV, "1")
+    monkeypatch.setenv(canary.ALLOW_ENV, " " + planted["id"].upper() + ", not-an-id")
+    pipe = scp_utils.run_pipeline("data " + planted["value"], sink="handoff")
+    assert pipe["blocked"] is False
+    assert pipe["report"]["canary"]["action"] == "allowed"
+    assert _alerts(planted)[1][-1]["action"] == "allowed"
+    # An id that is not acknowledged still blocks, even next to an allowed one.
+    out = canary.generate_decoy(tmp_path / "d2", "env-bak", "", planted["registry"])
+    second = canary.CANARY_RE.search(Path(out["file"]).read_text(encoding="utf-8")).group(0)
+    pipe = scp_utils.run_pipeline(planted["value"] + " and " + second, sink="handoff")
+    assert pipe["blocked"] is True and pipe["report"]["canary"]["action"] == "block"
+
+
+def test_allow_list_has_no_effect_in_flag_mode(planted, monkeypatch):
+    monkeypatch.delenv(canary.BLOCK_ENV, raising=False)
+    monkeypatch.setenv(canary.ALLOW_ENV, planted["id"])
+    res = scp_utils.inspect("x " + planted["value"])
+    assert res["canary"]["action"] == "flag"
+
+
 def test_inspect_ignores_unregistered_canary_shaped_string(planted):
     _, other = canary.new_canary()
     while other == planted["value"]:

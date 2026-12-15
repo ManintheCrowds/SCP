@@ -66,6 +66,9 @@ CANARY_SHAPED_RE = re.compile(
 REGISTRY_ENV = "SCP_CANARY_REGISTRY"
 # Policy: a hit is flagged (critical alert) and not blocked unless this is "1".
 BLOCK_ENV = "SCP_CANARY_BLOCK"
+# Human override for opted-in blocking: comma-separated canary ids an operator
+# has acknowledged (e.g. a known backup job). Hits stay alerted, not blocked.
+ALLOW_ENV = "SCP_CANARY_ALLOW"
 ALERT_LOG_ENV = "SCP_CANARY_ALERT_LOG"
 ALERT_LOG_NAME = "canary_alerts.jsonl"
 KEY_ENV = "SCP_CANARY_KEY_FILE"
@@ -398,6 +401,12 @@ def block_enabled() -> bool:
     return os.environ.get(BLOCK_ENV, "").strip() == "1"
 
 
+def allowed_ids() -> set[str]:
+    """Operator-acknowledged canary ids from SCP_CANARY_ALLOW (comma-separated)."""
+    raw = os.environ.get(ALLOW_ENV, "")
+    return {x.strip().lower() for x in raw.split(",") if re.fullmatch(r"cnry-[0-9a-f]{8}", x.strip().lower())}
+
+
 def default_alert_log_path(registry: Path | None = None) -> Path:
     env = os.environ.get(ALERT_LOG_ENV)
     if env:
@@ -439,7 +448,8 @@ def check_content(result: dict, content: str, context: str | None = None) -> dic
     flag by default - record canary_touched at critical severity and raise an
     operator alert, without blocking or changing the tier. Blocking is opt-in
     with SCP_CANARY_BLOCK=1, which raises the tier to "injection" so
-    run_pipeline blocks and validate_output reports unsafe.
+    run_pipeline blocks and validate_output reports unsafe. An operator can
+    release specific ids with SCP_CANARY_ALLOW (action "allowed", still alerted).
     """
     try:
         reg = load_registry()
@@ -448,7 +458,10 @@ def check_content(result: dict, content: str, context: str | None = None) -> dic
         return result
     if not ids:
         return result
-    action = "block" if block_enabled() else "flag"
+    action = "flag"
+    if block_enabled():
+        # Human override: ids an operator acknowledged are alerted but not blocked.
+        action = "allowed" if set(ids) <= allowed_ids() else "block"
     result["canary"] = {"touched": True, "canary_ids": ids, "severity": "critical", "action": action}
     findings = result.setdefault("findings", {})
     if isinstance(findings, dict):
