@@ -64,8 +64,9 @@ def _sanitize_for_log(content: str, tier: str) -> str:
 
     from . import canary
 
-    # Never persist a canary string in encounter logs; ids are reported by inspect.
-    redacted = canary.redact_canaries(mask_secrets.mask(content))
+    # Never persist a canary in any form in encounter logs: normalize first,
+    # then redact; if a canary may remain, the excerpt is withheld.
+    redacted = canary.redact_for_log(mask_secrets.mask(content))
     if tier == "injection":
         preview = redacted[:500]
         return f"[auto] SCP injection-tier detection (preview truncated)\n{preview}"

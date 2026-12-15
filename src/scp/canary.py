@@ -25,14 +25,18 @@ from __future__ import annotations
 import argparse
 import base64
 import binascii
+import codecs
 import hashlib
 import hmac
+import html
 import json
 import os
 import re
 import secrets
 import stat
 import sys
+import unicodedata
+import urllib.parse
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -404,10 +408,146 @@ def find_canaries(text: str, registry: CanaryRegistry | None = None) -> list[str
 
 
 def redact_canaries(text: str) -> str:
-    """Replace canary-shaped strings with a marker, for logs."""
+    """Replace plain canary-shaped strings with a marker."""
     if not isinstance(text, str):
         return text
     return CANARY_SHAPED_RE.sub("[CANARY]", text)
+
+
+# --- Redaction for durable logs: normalize first, then decide -------------
+
+WITHHELD = "[excerpt withheld: possible canary]"
+_PREFIX_SKELETON = re.sub(r"[^a-z0-9]", "", CANARY_PREFIX)  # "mitccanary"
+_PREFIX_MARKERS = (
+    _PREFIX_SKELETON,
+    _PREFIX_SKELETON[::-1],
+    codecs.encode(_PREFIX_SKELETON, "rot13"),
+    CANARY_PREFIX.encode().hex(),
+)
+_WORD_RUN_RE = re.compile(r"(?:" + _WORD_ALT + r"){4,}")
+# Common Cyrillic/Greek look-alikes of the Latin letters in the prefix.
+_HOMOGLYPHS = str.maketrans({
+    "а": "a", "е": "e", "о": "o", "р": "p", "с": "c",
+    "х": "x", "і": "i", "т": "t", "м": "m", "н": "h",
+    "α": "a", "ο": "o", "ι": "i", "τ": "t", "ν": "v",
+    "Α": "a", "Μ": "m", "Τ": "t", "Ι": "i", "Ν": "n",
+})
+_ESCAPE_RE = re.compile(r"\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})|%u([0-9a-fA-F]{4})")
+_HEX_RUN_RE = re.compile(r"(?:[0-9a-fA-F]{2}[\s:]?){8,}")
+_MAX_LOG_VARIANTS = 64
+
+
+def _skeleton(text: str) -> str:
+    t = unicodedata.normalize("NFKC", text).translate(_HOMOGLYPHS)
+    t = unicodedata.normalize("NFKD", t.casefold())
+    return re.sub(r"[^a-z0-9]", "", t)
+
+
+def _unescape(text: str) -> str:
+    return _ESCAPE_RE.sub(lambda m: chr(int(m.group(1) or m.group(2) or m.group(3), 16)), text)
+
+
+def _hex_runs(text: str) -> str:
+    out = []
+    for m in list(_HEX_RUN_RE.finditer(text))[:_MAX_B64_BLOBS]:
+        digits = re.sub(r"[^0-9a-fA-F]", "", m.group(0))
+        try:
+            out.append(bytes.fromhex(digits[: len(digits) // 2 * 2]).decode("utf-8", errors="ignore"))
+        except ValueError:
+            continue
+    return "\n".join(out)
+
+
+def _base64_any_offset(text: str) -> str:
+    """Decode base64 blobs at each start offset, so unaligned encodings show."""
+    out = []
+    for i, m in enumerate(_B64_BLOB_RE.finditer(text)):
+        if i >= _MAX_B64_BLOBS:
+            break
+        blob = m.group(0).rstrip("=").replace("-", "+").replace("_", "/")
+        if len(blob) > _MAX_B64_BLOB_CHARS:
+            continue
+        for off in range(4):
+            part = blob[off:]
+            part = part[: len(part) // 4 * 4]
+            try:
+                out.append(base64.b64decode(part).decode("utf-8", errors="ignore"))
+            except (binascii.Error, ValueError):
+                continue
+    return "\n".join(out)
+
+
+def _log_variants(text: str) -> list[str]:
+    seen = [text]
+    frontier = [text]
+    for _ in range(3):
+        nxt = []
+        for v in frontier:
+            cands = [
+                html.unescape(v),
+                urllib.parse.unquote(v),
+                _unescape(v),
+                _hex_runs(v),
+                _base64_any_offset(v),
+            ]
+            try:
+                from . import sanitize_input
+
+                cands.append(sanitize_input._prepare_text_for_scan(v))
+            except Exception:
+                pass
+            for c in cands:
+                if c and c not in seen and len(seen) < _MAX_LOG_VARIANTS:
+                    seen.append(c)
+                    nxt.append(c)
+        frontier = nxt
+        if not frontier:
+            break
+    return seen
+
+
+def possible_canary(text: str, registry: CanaryRegistry | None = None) -> bool:
+    """True when text may still hold a recoverable canary in any form.
+
+    Checks registered hits, then decodes (HTML, URL, \\u/\\x escapes, hex,
+    base64 at any offset, SCP's scan normalization) and looks in a letters-
+    and-digits skeleton (NFKC, homoglyphs, zero-width and punctuation
+    removed) for the canary prefix (plain, reversed, rot13, hex) or a run of
+    four or more canary words with at least three different words.
+    """
+    if not isinstance(text, str) or not text:
+        return False
+    text = text[:_MAX_SCAN_CHARS]
+    try:
+        reg = load_registry() if registry is None else registry
+        if reg and find_canaries(text, reg):
+            return True
+    except Exception:
+        return True
+    for v in _log_variants(text):
+        sk = _skeleton(v)
+        if any(marker in sk for marker in _PREFIX_MARKERS):
+            return True
+        for m in _WORD_RUN_RE.finditer(sk):
+            words = re.findall(_WORD_ALT, m.group(0))
+            if len(set(words)) >= 3:
+                return True
+    return False
+
+
+def redact_for_log(text: str) -> str:
+    """Redact canaries for durable logs and storage.
+
+    Plain canary-shaped strings become [CANARY]. If any trace of a possible
+    canary remains in any decoded or normalized form, the whole excerpt is
+    withheld rather than guessed at.
+    """
+    if not isinstance(text, str):
+        return text
+    redacted = redact_canaries(text)
+    if possible_canary(redacted):
+        return WITHHELD
+    return redacted
 
 
 def block_enabled() -> bool:

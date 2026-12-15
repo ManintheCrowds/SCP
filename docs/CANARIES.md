@@ -124,7 +124,14 @@ configuration, which an operator controls, not in anything an agent can
 edit. Remove an id from the list once the job that needed it is fixed.
 
 Results and logs carry **only canary ids, never the canary string**. The
-encounter auto-log replaces canary-shaped strings with [CANARY].
+encounter auto-log normalizes before it redacts: it replaces plain
+canary-shaped strings with [CANARY], then decodes the excerpt (HTML entities,
+URL encoding, \u and \x escapes, hex, base64 at any offset, SCP's scan
+normalization) and checks a letters-and-digits skeleton (NFKC, look-alike
+letters, zero-width characters and punctuation removed). If any form still
+holds a registered canary, the canary prefix (plain, reversed, rot13 or hex)
+or a run of canary words, for example the tail of a newline-split canary,
+the whole excerpt is replaced with "[excerpt withheld: possible canary]".
 
 Unregistered strings with the canary shape are ignored.
 
