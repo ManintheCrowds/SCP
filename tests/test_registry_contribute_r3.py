@@ -317,6 +317,11 @@ def test_publish_failure_preserves_quarantine(isolated_env):
     assert res["local_staging_preserved"] is True
     qpath = Path(res["quarantine_path"])
     assert qpath.is_file()
+    assert qpath.suffix == ".txt"
+    staged = json.loads(qpath.read_text(encoding="utf-8"))
+    assert staged["meta"]["reason"] == "registry_contribute"
+    assert staged["bundle"]["manifest"]["payload_content_hash"].startswith("sha256:")
+    assert staged["snapshot"]["schema_revision"] == pr.REGISTRY_SNAPSHOT_REVISION
 
 
 def test_prepare_contribution_proposal_fields(isolated_env):

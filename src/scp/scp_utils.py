@@ -26,7 +26,9 @@ _QUARANTINE_WRITE_LOCK = threading.Lock()
 
 # Layout used only by registry_fetch → apply_merge; not exposed on core MCP scp_quarantine.
 REGISTRY_FETCH_LAYOUT = "registry_fetch"
-_ALLOWED_QUARANTINE_LAYOUTS = frozenset({REGISTRY_FETCH_LAYOUT})
+# Layout used by registry_contribute to preserve staged recovery payloads after publish failures.
+REGISTRY_CONTRIBUTE_LAYOUT = "registry_contribute"
+_ALLOWED_QUARANTINE_LAYOUTS = frozenset({REGISTRY_FETCH_LAYOUT, REGISTRY_CONTRIBUTE_LAYOUT})
 
 _pkg_dir = Path(__file__).resolve().parent
 
@@ -234,13 +236,15 @@ def _quarantine_locked(
     else:
         raise ValueError(f"unsupported quarantine layout: {layout!r}")
     qid, content_path, meta_path, tmp_content_path, tmp_meta_path = _new_quarantine_paths(qdir)
-    # registry_fetch snapshots are signed registry data that the consent-gated merge
-    # reads back from ``<id>.txt`` by path, so that layout always keeps the full payload.
-    keep_full = layout == REGISTRY_FETCH_LAYOUT or quarantine_privacy.retain_full_payload()
+    # Internal registry layouts are recovery inputs read back from ``<id>.txt`` by path,
+    # so they keep the full payload while core quarantine remains redacted by default.
+    keep_full = layout in _ALLOWED_QUARANTINE_LAYOUTS or quarantine_privacy.retain_full_payload()
     tier, matched_rules = _detection_summary(content)
     content_bytes = len(content.encode("utf-8", errors="replace"))
     if layout == REGISTRY_FETCH_LAYOUT:
         storage = "full_registry_fetch"
+    elif layout == REGISTRY_CONTRIBUTE_LAYOUT:
+        storage = "full_registry_contribute"
     else:
         storage = "full" if keep_full else "redacted"
     meta = {
