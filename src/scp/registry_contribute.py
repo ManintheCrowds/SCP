@@ -288,7 +288,12 @@ def _stage_contribution(
     }
     envelope = {"bundle": bundle, "snapshot": snapshot, "meta": meta}
     content = json.dumps(envelope, indent=2, ensure_ascii=False)
-    q = scp_utils.quarantine(content, reason="registry_contribute", source="registry_contribute")
+    q = scp_utils.quarantine(
+        content,
+        reason="registry_contribute",
+        source="registry_contribute",
+        layout=scp_utils.REGISTRY_CONTRIBUTE_LAYOUT,
+    )
     antigen._audit(
         "registry_contribute_quarantine",
         quarantine_id=q["quarantine_id"],

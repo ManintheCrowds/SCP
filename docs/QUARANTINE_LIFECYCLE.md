@@ -12,9 +12,9 @@ Companion stance: [OpenHarness — Patient ≠ Threat ≠ Content](https://githu
 
 | Stage | What happens | Tools / controls |
 |-------|----------------|------------------|
-| **1. Write** | Suspect or blocked payload is recorded as a **redacted record** by default (see below) | `scp_quarantine`; registry fetches use `{SCP_QUARANTINE_DIR}/registry_fetch/` |
+| **1. Write** | Suspect or blocked payload is recorded as a **redacted record** by default (see below) | `scp_quarantine`; registry fetches use `{SCP_QUARANTINE_DIR}/registry_fetch/`; registry contributions use `{SCP_QUARANTINE_DIR}/registry_contribute/` |
 | **2. List / inspect** | Operator reviews what is held: ids and metadata only, never on-disk paths | `scp_list_quarantine` |
-| **3. Retain under caps** | Per-entry and total byte limits (root **and** allowlisted layouts such as `registry_fetch/`); optional age purge on write; optional oldest-first eviction under pressure | `SCP_QUARANTINE_MAX_CONTENT_BYTES`, `SCP_QUARANTINE_MAX_TOTAL_BYTES`, `SCP_QUARANTINE_RETENTION_DAYS_ON_WRITE`, `SCP_QUARANTINE_EVICT_OLDEST_ON_PRESSURE` |
+| **3. Retain under caps** | Per-entry and total byte limits (root **and** allowlisted layouts such as `registry_fetch/` and `registry_contribute/`); optional age purge on write; optional oldest-first eviction under pressure | `SCP_QUARANTINE_MAX_CONTENT_BYTES`, `SCP_QUARANTINE_MAX_TOTAL_BYTES`, `SCP_QUARANTINE_RETENTION_DAYS_ON_WRITE`, `SCP_QUARANTINE_EVICT_OLDEST_ON_PRESSURE` |
 | **4. Purge** | Explicit delete by id and/or age (includes allowlisted layout subdirs); files are overwritten and truncated before unlink (best effort, see below) | `scp_purge_quarantine` |
 
 Default directory (`scp_quarantine/` or `SCP_QUARANTINE_DIR`) must not be committed (see repo `.gitignore`). Env defaults: [README.md](../README.md) § Environment. `scp_list_quarantine` / total-byte accounting walk the same allowlisted layout set as writes.
@@ -28,7 +28,7 @@ By default quarantine does **not** keep the payload. Each entry is one `<id>.jso
 | Field | Meaning |
 |-------|---------|
 | `quarantine_id`, `reason`, `source` | As before |
-| `storage` | `redacted`, `full` (opt-in), or `full_registry_fetch` |
+| `storage` | `redacted`, `full` (opt-in), `full_registry_fetch`, or `full_registry_contribute` |
 | `content_hmac` | `hmac-sha256:` keyed hash of the payload, so the same payload can be recognized again without storing it |
 | `content_bytes` | UTF-8 length of the payload |
 | `tier`, `matched_rules` | Detection tier and matched rule/category names (never the matched text) |
@@ -45,6 +45,8 @@ No `<id>.txt` payload file is written for redacted entries.
 **Full retention (opt-in).** Set `SCP_QUARANTINE_RETAIN_FULL=1` to also write the plain payload as `<id>.txt`, as older versions did. Use it only for review workflows that need the raw payload.
 
 **Registry fetch layout.** `registry_fetch/` snapshots are signed registry data that the consent-gated merge (`scp_apply_registry_quarantine`) reads back by path, so that layout always keeps the full snapshot.
+
+**Registry contribute layout.** `registry_contribute/` entries are staged outbound contribution envelopes used for publish-failure recovery, so that layout also keeps the full staged bundle and snapshot. The core `scp_quarantine` tool still redacts by default.
 
 ## Owner-only storage
 
