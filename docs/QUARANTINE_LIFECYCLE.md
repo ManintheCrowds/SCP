@@ -42,7 +42,7 @@ No `<id>.txt` payload file is written for redacted entries.
 
 **Keyed hash.** The HMAC key is 32 random bytes created on first use, stored **beside** the quarantine folder as `.<folder-name>.scp_quarantine_hmac.key` (override with `SCP_QUARANTINE_HMAC_KEY_FILE`). It is owner-only (0600 on POSIX, owner-only ACL on Windows), never logged or returned, and not removed by purge. If the key file is readable by others or is a symlink, writes fail closed. Losing the key only means old HMACs can no longer be matched.
 
-**Full retention (opt-in).** Set `SCP_QUARANTINE_RETAIN_FULL=1` to also write the plain payload as `<id>.txt`, as older versions did. Use it only for review workflows that need the raw payload.
+**Full retention (opt-in).** Set `SCP_QUARANTINE_RETAIN_FULL=1` to also write the plain payload as `<id>.txt`, as older versions did. Use it only for review workflows that need the raw payload. Internal registry contribution staging also keeps its bundle/snapshot envelope as `<id>.txt`, because publish-failure recovery depends on that local file.
 
 **Registry fetch layout.** `registry_fetch/` snapshots are signed registry data that the consent-gated merge (`scp_apply_registry_quarantine`) reads back by path, so that layout always keeps the full snapshot.
 
