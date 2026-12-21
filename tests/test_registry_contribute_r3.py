@@ -171,6 +171,17 @@ def test_structured_patterns_accepts_abstracted_form(isolated_env):
     assert Path(prepared["quarantine_path"]).is_file()
 
 
+def test_prepare_contribution_preserves_staged_envelope_for_recovery(isolated_env):
+    patterns = json.dumps([_valid_record()])
+    prepared = rc.prepare_contribution(patterns_json=patterns)
+    staged = Path(prepared["quarantine_path"])
+    envelope = json.loads(staged.read_text(encoding="utf-8"))
+    assert staged.suffix == ".txt"
+    assert envelope["bundle"] == prepared["bundle"]
+    assert envelope["snapshot"] == prepared["snapshot"]
+    assert envelope["meta"]["reason"] == "registry_contribute"
+
+
 def test_structured_patterns_accepts_source_ref_metadata(isolated_env):
     rec = _valid_record()
     rec["source_ref"] = {"lang": "en"}
