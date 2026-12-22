@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="580" viewBox="0 0 1200 580" role="img" aria-labelledby="t d"><title id="t">SCP architecture and local trust boundary</title><desc id="d">Untrusted sources (web, tool output, documents) enter a dashed local trust boundary containing scp.scp_mcp, the primary content gate (inspect, sanitize, contain / quarantine) with a local HMAC-redacted quarantine store (./scp_quarantine); scp.antigen_mcp, registry sync for the read-only allowlisted threat-pattern registry scp_threat_registry.json with opt-in fetch and contribute; and an optional local Ollama judge, off by default, localhost only, zero cloud egress. Safe data only exits to the host agent, MCP client or LLM sink.</desc>
+<defs>
+<pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+  <path d="M32 0H0V32" fill="none" stroke="#2A2635" stroke-width="0.6" opacity="0.55"/>
+</pattern>
+<pattern id="scan" width="4" height="4" patternUnits="userSpaceOnUse">
+  <rect width="4" height="1" fill="#F4F4F5" opacity="0.035"/>
+</pattern>
+<radialGradient id="glowC" cx="50%" cy="50%" r="50%">
+  <stop offset="0" stop-color="#00FFFF" stop-opacity="0.10"/><stop offset="1" stop-color="#00FFFF" stop-opacity="0"/>
+</radialGradient>
+<radialGradient id="glowM" cx="50%" cy="50%" r="50%">
+  <stop offset="0" stop-color="#FF00FF" stop-opacity="0.08"/><stop offset="1" stop-color="#FF00FF" stop-opacity="0"/>
+</radialGradient>
+</defs>
+<clipPath id="fr"><rect x="1" y="1" width="1198" height="578" rx="16"/></clipPath>
+<g clip-path="url(#fr)"><rect width="1200" height="580" fill="#050307"/><rect width="1200" height="580" fill="url(#grid)"/><rect width="1200" height="580" fill="url(#scan)"/></g>
+<rect x="1" y="1" width="1198" height="578" rx="16" fill="none" stroke="#2A2635" stroke-width="1.5"/>
+<text x="32.0" y="46.0" font-family="IBM Plex Sans, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="22" font-weight="600" fill="#F4F4F5">SCP PIPELINE &amp; LOCAL TRUST BOUNDARY</text>
+<text x="32.0" y="70.0" font-family="IBM Plex Sans, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="14" font-weight="400" fill="#A1A1AA">Untrusted content is inspected, sanitized, contained or quarantined locally before any LLM sink.</text>
+<rect x="32" y="196" width="184" height="236" rx="12" fill="#0E0C14" stroke="#FF6A00" stroke-width="1.4" stroke-dasharray="8 5"/>
+<rect x="53.6" y="220.6" width="16.799999999999997" height="22.799999999999997" rx="2" fill="none" stroke="#FF6A00" stroke-width="2.2"/><line x1="57.296" y1="228.57999999999998" x2="66.704" y2="228.57999999999998" stroke="#FF6A00" stroke-width="1.8" stroke-linecap="round"/><line x1="57.296" y1="233.14" x2="66.704" y2="233.14" stroke="#FF6A00" stroke-width="1.8" stroke-linecap="round"/><line x1="57.296" y1="237.7" x2="63.68" y2="237.7" stroke="#FF6A00" stroke-width="1.8" stroke-linecap="round"/>
+<text x="84.0" y="228.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" font-weight="700" fill="#FF6A00" letter-spacing="1">UNTRUSTED</text>
+<text x="84.0" y="248.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" font-weight="700" fill="#FF6A00" letter-spacing="1">SOURCES</text>
+<rect x="48" y="272" width="152" height="32" rx="6" fill="#14121D" stroke="#2A2635" stroke-width="1"/>
+<rect x="58" y="283" width="10" height="10" fill="none" stroke="#FF6A00" stroke-width="1.8"/>
+<text x="78.0" y="293.0" font-family="IBM Plex Sans, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="14" font-weight="400" fill="#F4F4F5">Web pages</text>
+<rect x="48" y="312" width="152" height="32" rx="6" fill="#14121D" stroke="#2A2635" stroke-width="1"/>
+<rect x="58" y="323" width="10" height="10" fill="none" stroke="#FF6A00" stroke-width="1.8"/>
+<text x="78.0" y="333.0" font-family="IBM Plex Sans, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="14" font-weight="400" fill="#F4F4F5">Tool output</text>
+<rect x="48" y="352" width="152" height="32" rx="6" fill="#14121D" stroke="#2A2635" stroke-width="1"/>
+<rect x="58" y="363" width="10" height="10" fill="none" stroke="#FF6A00" stroke-width="1.8"/>
+<text x="78.0" y="373.0" font-family="IBM Plex Sans, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="14" font-weight="400" fill="#F4F4F5">Documents</text>
+<text x="124.0" y="458.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#A1A1AA" text-anchor="middle">outside the boundary</text>
+<rect x="284" y="100" width="628" height="452" rx="16" fill="#0E0C14" stroke="#00FFFF" stroke-width="2" stroke-dasharray="10 7" opacity="0.9"/>
+<rect x="308" y="84" width="258.325" height="32" rx="16" fill="#050307" stroke="#00FFFF" stroke-width="1.4" stroke-dasharray="6 4"/>
+<rect x="322" y="97" width="12" height="9" rx="1.5" fill="none" stroke="#00FFFF" stroke-width="1.6"/>
+<path d="M324.5,97 v-3 a3.5,3.5 0 0 1 7,0 v3" fill="none" stroke="#00FFFF" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="344.0" y="105.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#00FFFF" letter-spacing="1.8">LOCAL TRUST BOUNDARY</text>
+<text x="888.0" y="126.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#A1A1AA" text-anchor="end">runs on your machine</text>
+<line x1="222" y1="314" x2="270" y2="314" stroke="#FF6A00" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="8 5"/><path d="M269,308 L278,314 L269,320 Z" fill="#FF6A00"/>
+<text x="250.0" y="302.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#A1A1AA" text-anchor="middle">ingest</text>
+<rect x="304" y="144" width="588" height="164" rx="12" fill="#14121D" stroke="#00FFFF" stroke-width="1.4"/>
+<path d="M318,144 H878" stroke="#00FFFF" stroke-width="3" stroke-linecap="round"/>
+<text x="324.0" y="180.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="20" font-weight="700" fill="#00FFFF">scp.scp_mcp</text>
+<text x="472.0" y="179.0" font-family="IBM Plex Sans, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="16" font-weight="500" fill="#F4F4F5">Primary Content Gate</text>
+<text x="872.0" y="179.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#A1A1AA" text-anchor="end" letter-spacing="1.5">MCP SERVER</text>
+<rect x="324" y="202" width="115.0" height="44" rx="8" fill="#050307" stroke="#00FFFF" stroke-width="1.4"/>
+<text x="364.0" y="229.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" font-weight="600" fill="#00FFFF">inspect</text>
+<line x1="447.0" y1="224.0" x2="461.5" y2="224.0" stroke="#A1A1AA" stroke-width="2" stroke-linecap="round"/><path d="M460.5,218.0 L469.5,224.0 L460.5,230.0 Z" fill="#A1A1AA"/>
+<rect x="477.5" y="202" width="124.0" height="44" rx="8" fill="#050307" stroke="#FFC233" stroke-width="1.4" stroke-dasharray="7 4"/>
+<text x="517.5" y="229.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" font-weight="600" fill="#FFC233">sanitize</text>
+<line x1="609.5" y1="224.0" x2="624.0" y2="224.0" stroke="#A1A1AA" stroke-width="2" stroke-linecap="round"/><path d="M623.0,218.0 L632.0,224.0 L623.0,230.0 Z" fill="#A1A1AA"/>
+<rect x="640.0" y="202" width="232.0" height="44" rx="8" fill="#050307" stroke="#FF6A00" stroke-width="1.4"/>
+<text x="680.0" y="229.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" font-weight="600" fill="#FF6A00">contain / quarantine</text>
+<text x="324.0" y="278.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#A1A1AA">tiers: </text>
+<text x="400.6" y="278.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="600" fill="#FF6A00">injection</text>
+<text x="518.8" y="278.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="600" fill="#FFC233">reversal</text>
+<text x="629.1" y="278.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="600" fill="#00E8A0">clean</text>
+<rect x="304.0" y="352" width="185.33333333333334" height="156" rx="10" fill="#14121D" stroke="#2A2635" stroke-width="1.2"/>
+<path d="M304.0,364 V496" stroke="#FF6A00" stroke-width="3" stroke-linecap="round"/>
+<text x="348.0" y="385.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13.5" font-weight="700" fill="#FF6A00">Quarantine Store</text>
+<text x="322.0" y="410.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="500" fill="#F4F4F5">./scp_quarantine</text>
+<line x1="322.0" y1="422" x2="471.33333333333337" y2="422" stroke="#2A2635" stroke-width="1" stroke-linecap="round"/>
+<rect x="322.0" y="435" width="6" height="6" fill="#FF6A00"/>
+<text x="336.0" y="444.0" font-family="IBM Plex Sans, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="12.5" font-weight="400" fill="#F4F4F5">local, HMAC-redacted</text>
+<rect x="322.0" y="456" width="6" height="6" fill="#FF6A00"/>
+<text x="336.0" y="465.0" font-family="IBM Plex Sans, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="12.5" font-weight="400" fill="#A1A1AA">records by default</text>
+<rect x="322.0" y="477" width="6" height="6" fill="#FF6A00"/>
+<text x="336.0" y="486.0" font-family="IBM Plex Sans, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="12.5" font-weight="400" fill="#A1A1AA">never forwarded</text>
+<line x1="396.6666666666667" y1="312" x2="396.6666666666667" y2="340" stroke="#FF6A00" stroke-width="2.2" stroke-linecap="round"/><path d="M390.6666666666667,339 L396.6666666666667,348 L402.6666666666667,339 Z" fill="#FF6A00"/>
+<text x="406.7" y="336.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#FF6A00">injection</text>
+<rect x="505.33333333333337" y="352" width="185.33333333333334" height="156" rx="10" fill="#14121D" stroke="#2A2635" stroke-width="1.2"/>
+<path d="M505.33333333333337,364 V496" stroke="#FF00FF" stroke-width="3" stroke-linecap="round" stroke-dasharray="7 4"/>
+<text x="549.3" y="385.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13.5" font-weight="700" fill="#FF00FF">scp.antigen_mcp</text>
+<text x="523.3" y="410.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="500" fill="#F4F4F5">Registry Sync</text>
+<line x1="523.3333333333334" y1="422" x2="672.6666666666667" y2="422" stroke="#2A2635" stroke-width="1" stroke-linecap="round"/>
+<rect x="523.3333333333334" y="435" width="6" height="6" fill="none" stroke="#FF00FF" stroke-width="1.5"/>
+<text x="537.3" y="444.0" font-family="IBM Plex Sans, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="12.5" font-weight="400" fill="#F4F4F5">scp_threat_registry.json</text>
+<rect x="523.3333333333334" y="456" width="6" height="6" fill="none" stroke="#FF00FF" stroke-width="1.5"/>
+<text x="537.3" y="465.0" font-family="IBM Plex Sans, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="12.5" font-weight="400" fill="#A1A1AA">read-only, allowlisted</text>
+<rect x="523.3333333333334" y="477" width="6" height="6" fill="none" stroke="#FF00FF" stroke-width="1.5"/>
+<text x="537.3" y="486.0" font-family="IBM Plex Sans, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="12.5" font-weight="400" fill="#A1A1AA">fetch / contribute: opt-in</text>
+<line x1="598.0" y1="348" x2="598.0" y2="320" stroke="#FF00FF" stroke-width="2" stroke-linecap="round" stroke-dasharray="7 4" opacity="0.9"/>
+<path d="M592.0,320 L598.0,311 L604.0,320 Z" fill="#FF00FF"/>
+<text x="608.0" y="336.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#FF00FF">patterns</text>
+<rect x="706.6666666666667" y="352" width="185.33333333333334" height="156" rx="10" fill="#14121D" stroke="#2A2635" stroke-width="1.2"/>
+<path d="M706.6666666666667,364 V496" stroke="#FF00FF" stroke-width="3" stroke-linecap="round" stroke-dasharray="2 4"/>
+<text x="750.7" y="379.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13.5" font-weight="700" fill="#FF00FF">Local Ollama</text>
+<text x="750.7" y="397.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13.5" font-weight="700" fill="#FF00FF">Judge</text>
+<text x="724.7" y="410.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="500" fill="#A1A1AA">OPTIONAL</text>
+<line x1="724.6666666666667" y1="422" x2="874.0000000000001" y2="422" stroke="#2A2635" stroke-width="1" stroke-linecap="round"/>
+<circle cx="727.6666666666667" cy="438" r="3.2" fill="none" stroke="#FF00FF" stroke-width="1.5"/>
+<text x="738.7" y="444.0" font-family="IBM Plex Sans, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="12.5" font-weight="400" fill="#F4F4F5">off by default</text>
+<circle cx="727.6666666666667" cy="459" r="3.2" fill="none" stroke="#FF00FF" stroke-width="1.5"/>
+<text x="738.7" y="465.0" font-family="IBM Plex Sans, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="12.5" font-weight="400" fill="#A1A1AA">localhost only</text>
+<circle cx="727.6666666666667" cy="480" r="3.2" fill="none" stroke="#FF00FF" stroke-width="1.5"/>
+<text x="738.7" y="486.0" font-family="IBM Plex Sans, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="12.5" font-weight="400" fill="#A1A1AA">zero cloud egress</text>
+<line x1="799.3333333333334" y1="348" x2="799.3333333333334" y2="320" stroke="#FF00FF" stroke-width="2" stroke-linecap="round" stroke-dasharray="2 4" opacity="0.9"/>
+<path d="M793.3333333333334,320 L799.3333333333334,311 L805.3333333333334,320 Z" fill="#FF00FF"/>
+<text x="809.3" y="336.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#FF00FF">advisory</text>
+<line x1="918" y1="314" x2="958" y2="314" stroke="#00E8A0" stroke-width="2.8" stroke-linecap="round"/><path d="M957,308 L966,314 L957,320 Z" fill="#00E8A0"/>
+<text x="942.0" y="302.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#00E8A0" text-anchor="middle">safe</text>
+<rect x="972" y="196" width="196" height="260" rx="12" fill="#0E0C14" stroke="#00E8A0" stroke-width="1.6"/>
+<circle cx="1004" cy="236" r="14" fill="none" stroke="#00E8A0" stroke-width="2.4"/><path d="M997.28,236.28 L1002.32,241.32 L1011.0,230.96" fill="none" stroke="#00E8A0" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="990.0" y="282.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" font-weight="700" fill="#00E8A0">HOST AGENT /</text>
+<text x="990.0" y="302.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" font-weight="700" fill="#00E8A0">MCP CLIENT /</text>
+<text x="990.0" y="322.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" font-weight="700" fill="#00E8A0">LLM SINK</text>
+<rect x="990" y="338" width="170.75625" height="28" rx="14.0" fill="#050307" stroke="#00E8A0" stroke-width="1.4"/><circle cx="1009" cy="352.0" r="7" fill="none" stroke="#00E8A0" stroke-width="2.4"/><path d="M1005.64,352.14 L1008.16,354.66 L1012.5,349.48" fill="none" stroke="#00E8A0" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round"/><text x="1024.0" y="356.7" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="500" fill="#00E8A0" letter-spacing="1.2">SAFE DATA ONLY</text>
+<circle cx="997" cy="387" r="6.5" fill="none" stroke="#00E8A0" stroke-width="2.4"/><path d="M993.88,387.13 L996.22,389.47 L1000.25,384.66" fill="none" stroke="#00E8A0" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1012.0" y="392.0" font-family="IBM Plex Sans, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="12.5" font-weight="400" fill="#A1A1AA">clean: passed through</text>
+<path d="M997,400.5 L1002.525,403.1 L1002.525,407.65 Q1002.2,411.875 997,413.5 Q991.8,411.875 991.475,407.65 L991.475,403.1 Z" fill="none" stroke="#FFC233" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/><line x1="994.27" y1="405.83" x2="999.73" y2="405.83" stroke="#FFC233" stroke-width="2" stroke-linecap="round"/><line x1="994.27" y1="408.17" x2="998.3" y2="408.17" stroke="#FFC233" stroke-width="2" stroke-linecap="round"/>
+<text x="1012.0" y="412.0" font-family="IBM Plex Sans, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="12.5" font-weight="400" fill="#A1A1AA">reversal: contained</text>
+<path d="M993.2,420.5 L1000.8,420.5 L1003.5,423.2 L1003.5,430.8 L1000.8,433.5 L993.2,433.5 L990.5,430.8 L990.5,423.2 Z" fill="none" stroke="#FF6A00" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/><line x1="994.075" y1="427" x2="999.925" y2="427" stroke="#FF6A00" stroke-width="3" stroke-linecap="round"/>
+<text x="1012.0" y="432.0" font-family="IBM Plex Sans, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="12.5" font-weight="400" fill="#A1A1AA">injection: blocked</text>
+</svg>
