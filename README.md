@@ -9,7 +9,7 @@
 ## Problem → Solution → Impact
 
 - **Problem:** Untrusted tool output, web scrapes, and user input can smuggle prompt injections, override phrases, and credential leaks straight into LLM context.
-- **Solution:** A tiered Python MCP server (**inspect → sanitize → contain → quarantine**) with an offline `promptfoo` eval harness (`4/4` tier probes) and optional local Ollama semantic judge.
+- **Solution:** A tiered Python MCP server (**inspect → sanitize → contain → quarantine**) with an offline `promptfoo` eval harness (17 probes covering the `injection`, `reversal`, and `hostile_ux` tiers) and optional local Ollama semantic judge.
 - **Impact:** Drop-in OWASP LLM01/LLM06 guardrail for MCP-compatible agent stacks; implements [OpenHarness](https://github.com/ManintheCrowds/OpenHarness) contract v1.
 
 ## How SCP Works
@@ -49,7 +49,7 @@ Ensure `scp` is installed in the active environment (or set `PYTHONPATH`).
 ## Pipeline & Tier-Based Actions
 
 1. **Inspect** — Classify content into `injection`, `reversal`, or `clean`.
-2. **Sanitize** — Strip hidden Unicode and redact override phrases (for `reversal`).
+2. **Sanitize** — Strip hidden Unicode (the pipeline's `reversal` path uses `strip_unicode`; override phrases are redacted only by an explicit `scp_sanitize` call with mode `redact_phrases` or `full`).
 3. **Contain** — Wrap content so downstream models treat it strictly as data: Markdown fences use a backtick run longer than any in the payload (`scp` info string); XML wraps in a single `<data>` CDATA block (splitting `]]>` safely). Unknown `wrapper` values raise `ValueError`.
 4. **Quarantine** — Isolate suspect payloads on disk (for `injection`), storing redacted HMAC metadata by default.
 
@@ -77,7 +77,7 @@ Ensure `scp` is installed in the active environment (or set `PYTHONPATH`).
 
 ## Verification & Red-Team Eval
 
-GitHub Actions runs two jobs: `contract` (Python matrix + `pytest`) and `promptfoo-eval` (Node 22, offline tier probes—no API keys required).
+GitHub Actions runs the `CI` workflow with `contract` (Python matrix, MCP contract `pytest`), `tests` (Python matrix, full `pytest` suite), and `promptfoo-eval` (Node 22, offline tier probes—no API keys required), gated by the `CI` job; a separate Secret Scan workflow runs `gitleaks`.
 
 ```bash
 pip install -e .
@@ -88,7 +88,7 @@ npx promptfoo eval -c promptfoo-scp.yaml
 | Suite | Command | What it validates |
 |-------|---------|-------------------|
 | Contract (CI) | `pytest tests/test_mcp_contract_v1.py` | MCP tool names vs. OpenHarness v1 set |
-| Promptfoo eval (CI) | `npx promptfoo eval -c promptfoo-scp.yaml` | `scp_utils.inspect` tier labels (`4/4` offline probes) |
+| Promptfoo eval (CI) | `npx promptfoo eval -c promptfoo-scp.yaml` | `scp_utils.inspect` tier labels (17 offline probes) |
 | Contract hash (local) | `pytest tests/test_contract_document_hash.py` | Vendored [`docs/contracts/scp_mcp_v1.md`](docs/contracts/scp_mcp_v1.md) SHA-256 |
 
 <details>
