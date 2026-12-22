@@ -185,10 +185,20 @@ def quarantine(
     source: str,
     *,
     layout: str | None = None,
+    retain_full: bool = False,
 ) -> dict:
-    """Quarantine content. ``layout`` is internal-only (e.g. registry_fetch); MCP must not pass it."""
+    """Quarantine content.
+
+    ``layout`` and ``retain_full`` are internal-only; MCP must not pass them.
+    """
     with _QUARANTINE_WRITE_LOCK:
-        return _quarantine_locked(content, reason, source, layout=layout)
+        return _quarantine_locked(
+            content,
+            reason,
+            source,
+            layout=layout,
+            retain_full=retain_full,
+        )
 
 
 def _detection_summary(content: str) -> tuple[str, list[str]]:
@@ -224,6 +234,7 @@ def _quarantine_locked(
     source: str,
     *,
     layout: str | None = None,
+    retain_full: bool = False,
 ) -> dict:
     root = _quarantine_dir()
     quarantine_privacy.ensure_private_dir(root)
@@ -236,7 +247,7 @@ def _quarantine_locked(
     qid, content_path, meta_path, tmp_content_path, tmp_meta_path = _new_quarantine_paths(qdir)
     # registry_fetch snapshots are signed registry data that the consent-gated merge
     # reads back from ``<id>.txt`` by path, so that layout always keeps the full payload.
-    keep_full = layout == REGISTRY_FETCH_LAYOUT or quarantine_privacy.retain_full_payload()
+    keep_full = layout == REGISTRY_FETCH_LAYOUT or retain_full or quarantine_privacy.retain_full_payload()
     tier, matched_rules = _detection_summary(content)
     content_bytes = len(content.encode("utf-8", errors="replace"))
     if layout == REGISTRY_FETCH_LAYOUT:
