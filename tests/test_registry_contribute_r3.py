@@ -171,6 +171,15 @@ def test_structured_patterns_accepts_abstracted_form(isolated_env):
     assert Path(prepared["quarantine_path"]).is_file()
 
 
+def test_prepare_contribution_preserves_staged_payload_for_recovery(isolated_env):
+    patterns = json.dumps([_valid_record()])
+    prepared = rc.prepare_contribution(patterns_json=patterns)
+
+    staged = json.loads(Path(prepared["quarantine_path"]).read_text(encoding="utf-8"))
+    assert staged["bundle"]["manifest"]["payload_content_hash"] == prepared["bundle_preview_hash"]
+    assert staged["snapshot"]["patterns"] == prepared["snapshot"]["patterns"]
+
+
 def test_structured_patterns_accepts_source_ref_metadata(isolated_env):
     rec = _valid_record()
     rec["source_ref"] = {"lang": "en"}
@@ -317,6 +326,9 @@ def test_publish_failure_preserves_quarantine(isolated_env):
     assert res["local_staging_preserved"] is True
     qpath = Path(res["quarantine_path"])
     assert qpath.is_file()
+    staged = json.loads(qpath.read_text(encoding="utf-8"))
+    assert staged["bundle"]
+    assert staged["snapshot"]
 
 
 def test_prepare_contribution_proposal_fields(isolated_env):
