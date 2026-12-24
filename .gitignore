@@ -5,6 +5,8 @@
 
 # Runtime quarantine storage (see SCP_QUARANTINE_DIR)
 scp_quarantine/
+# Local quarantine HMAC key (stored beside the quarantine folder)
+.*.scp_quarantine_hmac.key
 
 # Runtime antigen audit (regtest e2e; never commit)
 antigen_audit.jsonl

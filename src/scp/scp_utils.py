@@ -14,6 +14,7 @@ from pathlib import Path
 from . import sanitize_input
 from . import mask_secrets as mask_secrets_mod
 from . import quarantine_limits
+from . import quarantine_privacy
 from . import scp_limits
 from . import scp_structural
 from . import scp_semantic_judge
@@ -51,7 +52,7 @@ def _prepare_layout_dir(root: Path, layout: str) -> Path:
     qdir = root / layout
     if qdir.is_symlink():
         raise ValueError(f"unsafe quarantine layout: {layout}")
-    qdir.mkdir(parents=True, exist_ok=True)
+    quarantine_privacy.ensure_private_dir(qdir)
     if not quarantine_limits._safe_existing_layout_dir(root, qdir):
         raise ValueError(f"unsafe quarantine layout: {layout}")
     return qdir
@@ -190,6 +191,33 @@ def quarantine(
         return _quarantine_locked(content, reason, source, layout=layout)
 
 
+def _detection_summary(content: str) -> tuple[str, list[str]]:
+    """Tier and matched rule names (categories / finding keys) for a quarantined payload.
+
+    Only rule names are kept, never the matched text.
+    """
+    try:
+        result = sanitize_input.classify(content) or {}
+    except Exception:
+        return "unknown", []
+    tier = str(result.get("tier", "clean"))
+    rules: set[str] = set()
+    for cat in result.get("categories") or []:
+        if isinstance(cat, str):
+            rules.add(cat)
+    findings = result.get("findings") or {}
+    if isinstance(findings, dict):
+        for name, hits in findings.items():
+            if hits and isinstance(name, str):
+                rules.add(name)
+    return tier, sorted(rules)
+
+
+def _legacy_full_record(meta: dict, content_path: Path) -> bool:
+    """Pre-redaction entries: sidecar without ``storage`` plus a plain ``<id>.txt`` payload."""
+    return "storage" not in meta and content_path.is_file()
+
+
 def _quarantine_locked(
     content: str,
     reason: str,
@@ -198,17 +226,39 @@ def _quarantine_locked(
     layout: str | None = None,
 ) -> dict:
     root = _quarantine_dir()
+    quarantine_privacy.ensure_private_dir(root)
     if layout is None:
         qdir = root
-        qdir.mkdir(parents=True, exist_ok=True)
     elif layout in _ALLOWED_QUARANTINE_LAYOUTS:
         qdir = _prepare_layout_dir(root, layout)
     else:
         raise ValueError(f"unsupported quarantine layout: {layout!r}")
     qid, content_path, meta_path, tmp_content_path, tmp_meta_path = _new_quarantine_paths(qdir)
-    meta = {"quarantine_id": qid, "reason": reason, "source": source}
-    meta_json = json.dumps(meta, indent=2)
+    # registry_fetch snapshots are signed registry data that the consent-gated merge
+    # reads back from ``<id>.txt`` by path, so that layout always keeps the full payload.
+    keep_full = layout == REGISTRY_FETCH_LAYOUT or quarantine_privacy.retain_full_payload()
+    tier, matched_rules = _detection_summary(content)
     content_bytes = len(content.encode("utf-8", errors="replace"))
+    if layout == REGISTRY_FETCH_LAYOUT:
+        storage = "full_registry_fetch"
+    else:
+        storage = "full" if keep_full else "redacted"
+    meta = {
+        "quarantine_id": qid,
+        "reason": reason,
+        "source": source,
+        "storage": storage,
+        "content_hmac": quarantine_privacy.keyed_hash(
+            quarantine_privacy.load_or_create_key(root), content
+        ),
+        "content_bytes": content_bytes,
+        "tier": tier,
+        "matched_rules": matched_rules,
+    }
+    # Free-text previews are opt-in: by default the record holds no content text.
+    if quarantine_privacy.previews_enabled():
+        meta["preview"] = quarantine_privacy.masked_preview(content, tier=tier)
+    meta_json = json.dumps(meta, indent=2)
     meta_bytes = len(meta_json.encode("utf-8"))
     quarantine_limits.validate_quarantine_write(
         root,
@@ -216,46 +266,89 @@ def _quarantine_locked(
         meta_bytes,
         layout_subdirs=_ALLOWED_QUARANTINE_LAYOUTS,
         protected_pair=(qdir, qid),
+        # A redacted record writes no payload file, so only the sidecar counts.
+        stored_content_bytes=content_bytes if keep_full else 0,
     )
     try:
-        tmp_content_path.write_text(content, encoding="utf-8", errors="replace")
-        tmp_meta_path.write_text(meta_json, encoding="utf-8")
-        os.replace(tmp_content_path, content_path)
+        if keep_full:
+            quarantine_privacy.write_private_text(tmp_content_path, content)
+        quarantine_privacy.write_private_text(tmp_meta_path, meta_json)
+        if keep_full:
+            os.replace(tmp_content_path, content_path)
+            quarantine_privacy.restrict_to_owner(content_path, directory=False)
         os.replace(tmp_meta_path, meta_path)
+        quarantine_privacy.restrict_to_owner(meta_path, directory=False)
         quarantine_limits.enforce_quarantine_limits(
             root,
             layout_subdirs=_ALLOWED_QUARANTINE_LAYOUTS,
             protected_pair=(qdir, qid),
         )
     except Exception:
-        tmp_content_path.unlink(missing_ok=True)
-        tmp_meta_path.unlink(missing_ok=True)
-        content_path.unlink(missing_ok=True)
-        meta_path.unlink(missing_ok=True)
+        for leftover in (tmp_content_path, tmp_meta_path, content_path, meta_path):
+            try:
+                quarantine_privacy.thorough_delete(leftover)
+            except OSError:
+                pass
         raise
-    return {"quarantine_id": qid, "path": str(content_path)}
+    out = {
+        "quarantine_id": qid,
+        "storage": storage,
+        "content_hmac": meta["content_hmac"],
+    }
+    # Kept for existing callers (registry fetch/merge and contribute address the
+    # entry by path). Redacted entries point at the metadata sidecar, which holds
+    # no payload. scp_list_quarantine never returns paths.
+    out["path"] = str(content_path if keep_full else meta_path)
+    return out
 
 
 def list_quarantine() -> list[dict]:
+    """List quarantine entries as ids and metadata. Never returns on-disk paths."""
     root = _quarantine_dir()
     if not root.exists():
         return []
     entries = []
     for pair_dir in _quarantine_pair_dirs():
         for meta_path in pair_dir.glob("*.json"):
+            if meta_path.name.startswith("."):
+                continue
             try:
                 meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                if not isinstance(meta, dict):
+                    continue
                 qid = meta.get("quarantine_id") or meta_path.stem
-                content_path = pair_dir / f"{qid}.txt"
-                entries.append({
+                content_path = pair_dir / f"{meta_path.stem}.txt"
+                if _legacy_full_record(meta, content_path):
+                    storage = "legacy_full"
+                else:
+                    storage = meta.get("storage") or (
+                        "full" if content_path.is_file() else "redacted"
+                    )
+                entry = {
                     "quarantine_id": qid,
                     "reason": meta.get("reason", ""),
                     "source": meta.get("source", ""),
-                    "path": str(content_path) if content_path.exists() else "",
-                })
+                    "storage": storage,
+                    "payload_retained": content_path.is_file(),
+                }
+                for key in ("content_hmac", "content_bytes", "tier", "matched_rules"):
+                    if key in meta:
+                        entry[key] = meta[key]
+                # A preview stored earlier (or while opted in) is only returned while
+                # previews are enabled, so turning them off also hides old ones.
+                if "preview" in meta and quarantine_privacy.previews_enabled():
+                    entry["preview"] = meta["preview"]
+                if pair_dir != root:
+                    entry["layout"] = pair_dir.name
+                entries.append(entry)
             except (json.JSONDecodeError, OSError):
                 continue
     return entries
+
+
+def _delete_pair(pair_dir: Path, qid: str) -> None:
+    for suffix in ("txt", "json"):
+        quarantine_privacy.thorough_delete(pair_dir / f"{qid}.{suffix}")
 
 
 def purge_quarantine(quarantine_id: str | None = None, older_than_days: int | None = None) -> dict:
@@ -276,23 +369,22 @@ def purge_quarantine(quarantine_id: str | None = None, older_than_days: int | No
                 mtime = meta_path.stat().st_mtime if meta_path.exists() else content_path.stat().st_mtime
                 if mtime >= cutoff:
                     continue
-            meta_path.unlink(missing_ok=True)
-            content_path.unlink(missing_ok=True)
+            _delete_pair(pair_dir, quarantine_id)
             purged.append(quarantine_id)
             break
     else:
         for pair_dir in _quarantine_pair_dirs():
             for meta_path in list(pair_dir.glob("*.json")):
                 qid = meta_path.stem
+                if qid.startswith("."):
+                    continue
                 if cutoff:
                     try:
                         if meta_path.stat().st_mtime >= cutoff:
                             continue
                     except OSError:
                         continue
-                content_path = pair_dir / f"{qid}.txt"
-                meta_path.unlink(missing_ok=True)
-                content_path.unlink(missing_ok=True)
+                _delete_pair(pair_dir, qid)
                 purged.append(qid)
     return {"purged": len(purged), "ids": purged}
 

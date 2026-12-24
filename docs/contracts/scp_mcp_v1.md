@@ -21,8 +21,8 @@
 | `scp_inspect` | `content: string`, `context?: string` | JSON string: inspect result with `tier`, `findings`, `risk_score`, `categories` | JSON `{"error": "..."}` |
 | `scp_sanitize` | `content: string`, `mode?: string` default `strip_unicode` | JSON `{sanitized, changes}` | JSON `{"error": "..."}` |
 | `scp_contain` | `content: string`, `wrapper?: string` default `markdown_fence` | JSON `{contained}` | JSON `{"error": "..."}` |
-| `scp_quarantine` | `content: string`, `reason: string`, `source: string` | JSON `{quarantine_id, path}` | JSON `{"error": "..."}` |
-| `scp_list_quarantine` | none | JSON array of `{quarantine_id, reason, source, path}` | JSON `{"error": "..."}` |
+| `scp_quarantine` | `content: string`, `reason: string`, `source: string` | JSON `{quarantine_id, storage, content_hmac, path}` (redacted record by default; `path` is the metadata sidecar unless full retention is on) | JSON `{"error": "..."}` |
+| `scp_list_quarantine` | none | JSON array of `{quarantine_id, reason, source, storage, payload_retained, ...metadata}`; never includes on-disk paths | JSON `{"error": "..."}` |
 | `scp_purge_quarantine` | `quarantine_id?: string`, `older_than_days?: int` | JSON purge summary (implementation-defined shape, must be JSON) | JSON `{"error": "..."}` |
 | `scp_validate_output` | `content: string`, `tool_name?: string` | JSON `{safe: bool, findings}` where `safe` is false when tier is `injection` | JSON `{"error": "..."}` |
 | `scp_mask_secrets` | `content: string` | JSON `{masked, redacted_count}` | JSON `{"error": "..."}` |
