@@ -967,6 +967,8 @@ def test_registry_fetch_layout_symlink_is_not_trusted(tmp_path, monkeypatch) -> 
     root = tmp_path / "quarantine"
     outside = tmp_path / "outside"
     root.mkdir()
+    if os.name != "nt":
+        os.chmod(root, 0o700)
     outside.mkdir()
     monkeypatch.setenv("SCP_QUARANTINE_DIR", str(root))
     qid = "aaaaaaaa"

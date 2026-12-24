@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import getpass
 import hmac
+import json
 import os
+import re
 import secrets
 import stat
 import subprocess
@@ -25,6 +27,7 @@ _PREVIEWS_ENV = "SCP_QUARANTINE_PREVIEWS"
 _DEFAULT_PREVIEW_CHARS = 64
 _HARD_MAX_PREVIEW_CHARS = 256
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
+_QUARANTINE_ID_RE = re.compile(r"^[a-f0-9-]{1,36}$")
 
 # Well-known SIDs: LocalSystem and Builtin Administrators (same convention as OpenSSH on Windows).
 _SYSTEM_SID = "*S-1-5-18"
@@ -101,10 +104,58 @@ def restrict_to_owner(path: Path, *, directory: bool) -> None:
     os.chmod(path, 0o700 if directory else 0o600)
 
 
+def _check_private_dir(path: Path) -> None:
+    if path.is_symlink():
+        raise ValueError("quarantine directory must not be a symlink")
+    if not path.is_dir():
+        raise NotADirectoryError(f"quarantine path is not a directory: {path}")
+    if IS_WINDOWS:
+        raise PermissionError(
+            "quarantine directory privacy cannot be verified; use a new dedicated directory"
+        )
+    if stat.S_IMODE(path.stat().st_mode) & 0o077:
+        raise PermissionError(
+            "quarantine directory is readable by others; use a dedicated 0700 directory"
+        )
+
+
+def _contains_quarantine_metadata(path: Path) -> bool:
+    for meta_path in path.glob("*.json"):
+        if meta_path.name.startswith(".") or meta_path.is_symlink():
+            continue
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            continue
+        if not isinstance(meta, dict):
+            continue
+        qid = meta.get("quarantine_id")
+        if isinstance(qid, str) and qid == meta_path.stem and _QUARANTINE_ID_RE.match(qid):
+            return True
+    return False
+
+
+def _ensure_existing_private_dir(path: Path) -> None:
+    try:
+        _check_private_dir(path)
+        return
+    except PermissionError:
+        if not _contains_quarantine_metadata(path):
+            raise
+    restrict_to_owner(path, directory=True)
+
+
 def ensure_private_dir(path: Path) -> None:
     if path.is_symlink():
         raise ValueError("quarantine directory must not be a symlink")
-    path.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        _ensure_existing_private_dir(path)
+        return
+    try:
+        path.mkdir(parents=True, exist_ok=False)
+    except FileExistsError:
+        _ensure_existing_private_dir(path)
+        return
     restrict_to_owner(path, directory=True)
 
 
