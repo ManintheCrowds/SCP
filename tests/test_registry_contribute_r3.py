@@ -168,7 +168,12 @@ def test_structured_patterns_accepts_abstracted_form(isolated_env):
     patterns = json.dumps([_valid_record()])
     prepared = rc.prepare_contribution(patterns_json=patterns)
     assert prepared["proposal"]["pattern_count"] == 1
-    assert Path(prepared["quarantine_path"]).is_file()
+    staged = Path(prepared["quarantine_path"])
+    assert staged.is_file()
+    assert staged.suffix == ".txt"
+    envelope = json.loads(staged.read_text(encoding="utf-8"))
+    assert envelope["meta"]["reason"] == "registry_contribute"
+    assert envelope["snapshot"]["patterns"] == [_valid_record()]
 
 
 def test_structured_patterns_accepts_source_ref_metadata(isolated_env):
@@ -317,6 +322,10 @@ def test_publish_failure_preserves_quarantine(isolated_env):
     assert res["local_staging_preserved"] is True
     qpath = Path(res["quarantine_path"])
     assert qpath.is_file()
+    assert qpath.suffix == ".txt"
+    envelope = json.loads(qpath.read_text(encoding="utf-8"))
+    assert envelope["meta"]["reason"] == "registry_contribute"
+    assert envelope["snapshot"]["patterns"][0]["pattern_id"].startswith("contrib.inj.")
 
 
 def test_prepare_contribution_proposal_fields(isolated_env):
@@ -325,6 +334,7 @@ def test_prepare_contribution_proposal_fields(isolated_env):
     assert prepared["proposal"]["pattern_count"] == 1
     assert prepared["bundle"]["manifest"]["payload_content_hash"].startswith("sha256:")
     assert Path(prepared["quarantine_path"]).is_file()
+    assert Path(prepared["quarantine_path"]).suffix == ".txt"
 
 
 def test_post_registry_snapshot_localhost(isolated_env):
