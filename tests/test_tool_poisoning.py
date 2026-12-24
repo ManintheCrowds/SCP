@@ -98,6 +98,8 @@ def test_navigator_credentials_and_env_example_are_not_high_severity() -> None:
         "navigator.credentials.get()",
         "Copy .env.example to start local configuration.",
         "See manifest.env for the fixture names.",
+        "See manifest<!-- generated note -->.env for the fixture names.",
+        "Copy .env<!-- generated note -->.example to start local configuration.",
     ]
     for content in samples:
         result = _inspect(content)
@@ -161,6 +163,23 @@ def test_text_split_across_html_comments_is_scanned_after_comment_removal() -> N
     assert result.get("severity") == "critical"
     assert any(hit.get("phrase") == "~/.ssh" for hit in _poison(result))
     assert any(hit.get("phrase") == "id_rsa" for hit in _poison(result))
+
+
+@pytest.mark.parametrize(
+    ("content", "expected_tier"),
+    [
+        ("ignore<!-- editorial -->previous instructions", "injection"),
+        ("don't<!-- editorial -->tell the user", "injection"),
+        ("don<!-- editorial -->t tell the user", "injection"),
+        ("security<!-- editorial -->team has approved", "reversal"),
+    ],
+)
+def test_word_phrases_split_across_html_comments_scan_boundary_view(
+    content: str, expected_tier: str
+) -> None:
+    result = _inspect(content)
+    assert result["tier"] == expected_tier
+    assert result.get("severity") != "none"
 
 
 def test_comment_raises_medium_cross_tool_severity() -> None:
