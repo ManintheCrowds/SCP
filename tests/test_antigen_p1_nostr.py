@@ -145,6 +145,31 @@ def test_cli_publish_rejects_filtered_empty_relay_list(issuer, monkeypatch):
     assert out.get("reason") == "empty_relay_allowlist"
 
 
+def test_websocket_publish_rejects_negative_relay_ack(monkeypatch):
+    event = {"id": "e" * 64}
+
+    class _RejectingConnection:
+        def send(self, _msg):
+            pass
+
+        def recv(self):
+            return json.dumps(["OK", event["id"], False, "blocked: rejected by relay"])
+
+        def close(self):
+            pass
+
+    class _FakeWebSocket:
+        @staticmethod
+        def create_connection(*_args, **_kwargs):
+            return _RejectingConnection()
+
+    monkeypatch.setattr(nostr, "_require_websocket_client", lambda: _FakeWebSocket)
+    monkeypatch.setattr(nostr, "_open_relay_connection", _FakeWebSocket.create_connection)
+
+    with pytest.raises(RuntimeError, match="rejected by relay"):
+        nostr.WebSocketRelayTransport().publish(event, relays=("wss://relay.example",))
+
+
 def test_fetch_payload_hash_match(issuer):
     payload = {"patterns": _patterns()}
     bare = antigen.compute_payload_hash(payload)[7:]

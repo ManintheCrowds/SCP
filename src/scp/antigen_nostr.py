@@ -448,9 +448,25 @@ def _open_relay_connection(ws, relay: str, timeout: float):
 
 
 class WebSocketRelayTransport:
+    @staticmethod
+    def _require_publish_ack(raw: str | bytes, event_id: str) -> None:
+        try:
+            frame = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError("invalid publish acknowledgement") from exc
+        if not isinstance(frame, list) or len(frame) < 3 or frame[0] != "OK":
+            raise RuntimeError("unexpected publish acknowledgement")
+        if str(frame[1]) != event_id:
+            raise RuntimeError("publish acknowledgement event mismatch")
+        if frame[2] is True:
+            return
+        detail = str(frame[3]) if len(frame) >= 4 and frame[3] else "relay rejected event"
+        raise RuntimeError(f"relay rejected event: {detail}")
+
     def publish(self, event: dict, *, relays: tuple[str, ...]) -> None:
         ws = _require_websocket_client()
         msg = json.dumps(["EVENT", event])
+        event_id = str(event.get("id", ""))
         errors: list[str] = []
         for relay in relays:
             if not http_policy.relay_url_safe(relay):
@@ -460,7 +476,7 @@ class WebSocketRelayTransport:
                 conn = _open_relay_connection(ws, relay, 10)
                 try:
                     conn.send(msg)
-                    conn.recv()
+                    self._require_publish_ack(conn.recv(), event_id)
                 finally:
                     conn.close()
             except Exception as exc:
