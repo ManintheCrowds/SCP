@@ -96,3 +96,16 @@ def test_validate_counts_stored_bytes(tmp_path, monkeypatch):
     )
     with pytest.raises(ValueError, match=r"quarantine entry \(1100 bytes\) exceeds"):
         quarantine_limits.validate_quarantine_write(tmp_path, 900, 200, layout_subdirs=layouts)
+
+
+def test_prepare_quarantine_write_counts_full_payload_by_default(tmp_path, monkeypatch):
+    monkeypatch.setenv("SCP_QUARANTINE_MAX_CONTENT_BYTES", "1000")
+    monkeypatch.setenv("SCP_QUARANTINE_MAX_TOTAL_BYTES", "1000")
+    monkeypatch.setenv("SCP_QUARANTINE_EVICT_OLDEST_ON_PRESSURE", "0")
+
+    quarantine_limits.prepare_quarantine_write(
+        tmp_path,
+        400,
+        100,
+        layout_subdirs=frozenset(),
+    )

@@ -493,8 +493,7 @@ def prepare_quarantine_write(
             "SCP_QUARANTINE_MAX_CONTENT_BYTES must not exceed SCP_QUARANTINE_MAX_TOTAL_BYTES"
         )
 
-    stored = content_utf8_bytes if stored_content_bytes is None else stored_content_bytes
-    incoming = stored + meta_utf8_bytes
+    incoming = content_utf8_bytes + meta_utf8_bytes
     if incoming > max_t:
         raise ValueError(
             f"quarantine entry ({incoming} bytes) exceeds "
