@@ -317,6 +317,12 @@ def test_publish_failure_preserves_quarantine(isolated_env):
     assert res["local_staging_preserved"] is True
     qpath = Path(res["quarantine_path"])
     assert qpath.is_file()
+    assert qpath.suffix == ".txt"
+    envelope = json.loads(qpath.read_text(encoding="utf-8"))
+    assert envelope["bundle"]["manifest"]["payload_content_hash"].startswith("sha256:")
+    assert envelope["snapshot"]["patterns"][0]["pattern_id"].startswith("contrib.inj.")
+    sidecar = json.loads(qpath.with_suffix(".json").read_text(encoding="utf-8"))
+    assert sidecar["storage"] == "full"
 
 
 def test_prepare_contribution_proposal_fields(isolated_env):
@@ -324,7 +330,10 @@ def test_prepare_contribution_proposal_fields(isolated_env):
     prepared = rc.prepare_contribution(patterns_json=patterns)
     assert prepared["proposal"]["pattern_count"] == 1
     assert prepared["bundle"]["manifest"]["payload_content_hash"].startswith("sha256:")
-    assert Path(prepared["quarantine_path"]).is_file()
+    qpath = Path(prepared["quarantine_path"])
+    assert qpath.is_file()
+    envelope = json.loads(qpath.read_text(encoding="utf-8"))
+    assert envelope["snapshot"]["patterns"] == [_valid_record()]
 
 
 def test_post_registry_snapshot_localhost(isolated_env):
