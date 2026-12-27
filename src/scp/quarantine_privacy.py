@@ -111,19 +111,29 @@ def ensure_private_dir(path: Path) -> None:
 def write_private_text(path: Path, text: str) -> None:
     """Create path exclusively, owner-only, and write text.
 
-    Uses Path.write_text so existing write-failure rollback and tests that
-    inject write errors keep working. On POSIX the new file is chmod 0600 right
-    after creation; on Windows the owner-only ACL is applied right after the write.
+    On POSIX the file is created as 0600 from the first instant it exists;
+    chmod-after-write leaves a race window when the process umask is permissive.
+    On Windows the owner-only ACL is applied right after the write.
     """
     if path.exists() or path.is_symlink():
         raise FileExistsError(f"refusing to overwrite existing file: {path.name}")
+    fd: int | None = None
     try:
-        path.write_text(text, encoding="utf-8", errors="replace")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(path, flags, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8", errors="replace") as fh:
+            fd = None
+            fh.write(text)
         if not IS_WINDOWS:
             os.chmod(path, 0o600)
         else:
             restrict_to_owner(path, directory=False)
     except BaseException:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
         try:
             path.unlink(missing_ok=True)
         except OSError:

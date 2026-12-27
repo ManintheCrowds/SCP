@@ -152,14 +152,15 @@ def test_failed_record_write_does_not_evict(tmp_path, monkeypatch):
     monkeypatch.setenv("SCP_QUARANTINE_MAX_CONTENT_BYTES", "500")
     monkeypatch.setenv("SCP_QUARANTINE_MAX_TOTAL_BYTES", str(_quota(tmp_path) + 100))
     monkeypatch.setenv("SCP_QUARANTINE_EVICT_OLDEST_ON_PRESSURE", "1")
-    real_write = type(tmp_path).write_text
+    real_open = quarantine_privacy.os.open
 
-    def fail_new_record(self, data, *args, **kwargs):
-        if self.parent == tmp_path and self.name.endswith(".json.tmp"):
+    def fail_new_record(path, flags, mode=0o777, *args, **kwargs):
+        p = Path(path)
+        if p.parent == tmp_path and p.name.endswith(".json.tmp"):
             raise OSError("disk full")
-        return real_write(self, data, *args, **kwargs)
+        return real_open(path, flags, mode, *args, **kwargs)
 
-    monkeypatch.setattr(type(tmp_path), "write_text", fail_new_record)
+    monkeypatch.setattr(quarantine_privacy.os, "open", fail_new_record)
     with pytest.raises(OSError, match="disk full"):
         scp_utils.quarantine("new" * 80, reason="r", source="s")
     assert _old_intact(tmp_path)
