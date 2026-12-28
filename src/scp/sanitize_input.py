@@ -930,6 +930,9 @@ def _base_severity_for_key(key: str) -> str:
     raise ValueError(f"unknown finding key: {key}")
 
 
+_TOOL_POISON_JOIN_CHARS = frozenset({".", "/", "\\", "_", "-"})
+
+
 def _compile_poison_phrase(phrase: str) -> re.Pattern[str]:
     """Match a registry phrase literally, with flexible whitespace.
 
@@ -942,7 +945,17 @@ def _compile_poison_phrase(phrase: str) -> re.Pattern[str]:
         inner = stripped[1:-1].strip()
         if inner:
             return re.compile(r"<\s*" + re.escape(inner) + r"\s*>", re.IGNORECASE)
-    escaped = re.escape(stripped).replace(r"\ ", r"\s+")
+    pieces: list[str] = []
+    for char in stripped:
+        if char.isspace():
+            pieces.append(r"\s+")
+        elif char in _TOOL_POISON_JOIN_CHARS:
+            pieces.append(r"\s*" + re.escape(char) + r"\s*")
+        elif char in ("'", "\u2019"):
+            pieces.append(r"(?:['\u2019]\s*|\s*)")
+        else:
+            pieces.append(re.escape(char))
+    escaped = "".join(pieces)
     ends_alnum = stripped[-1].isalnum()
     if stripped.startswith("."):
         prefix = r"(?<![\w.])"
@@ -959,10 +972,15 @@ def _compile_poison_phrase(phrase: str) -> re.Pattern[str]:
 def _tool_poison_entries() -> list[tuple[str, str]]:
     reg = _load_threat_registry()
     raw = reg.get("tool_poisoning") if reg else None
-    entries = pattern_record.iter_tool_poison_phrases(raw)
-    if entries:
-        return entries
-    return pattern_record.iter_tool_poison_phrases(TOOL_POISONING_DEFAULTS)
+    entries_by_phrase: dict[str, tuple[str, str]] = {}
+    for phrase, severity in pattern_record.iter_tool_poison_phrases(TOOL_POISONING_DEFAULTS):
+        entries_by_phrase[phrase.casefold()] = (phrase, severity)
+    for phrase, severity in pattern_record.iter_tool_poison_phrases(raw):
+        key = phrase.casefold()
+        current = entries_by_phrase.get(key)
+        if current is None or _SEVERITY_RANK[severity] > _SEVERITY_RANK[current[1]]:
+            entries_by_phrase[key] = (phrase, severity)
+    return list(entries_by_phrase.values())
 
 
 def scan_tool_poisoning(text: str) -> list[tuple[int, str, str, str]]:
@@ -974,14 +992,16 @@ def scan_tool_poisoning(text: str) -> list[tuple[int, str, str, str]]:
     return findings
 
 
-def extract_html_comments(text: str) -> tuple[str, list[tuple[int, str]]]:
+def _extract_html_comments(
+    text: str, *, replacement: str
+) -> tuple[str, list[tuple[int, str]]]:
     """Split ``<!-- ... -->`` comments out of text.
 
-    Each full comment is removed from the visible text, matching how HTML
-    comments disappear for renderers. Comment bodies are returned separately as
-    ``(start, body)`` where ``start`` is the index of ``<!--`` in ``text``. A
-    missing closer runs to the end of the input. One forward ``str.find`` walk
-    stays linear when many comments are left unclosed.
+    Each full comment is replaced in the visible text with ``replacement``.
+    Comment bodies are returned separately as ``(start, body)`` where ``start``
+    is the index of ``<!--`` in ``text``. A missing closer runs to the end of the
+    input. One forward ``str.find`` walk stays linear when many comments are left
+    unclosed.
     """
     parts: list[str] = []
     comments: list[tuple[int, str]] = []
@@ -996,10 +1016,23 @@ def extract_html_comments(text: str) -> tuple[str, list[tuple[int, str]]]:
         close = text.find("-->", start + 4)
         if close < 0:
             comments.append((start, text[start + 4 :]))
+            parts.append(replacement)
             break
         comments.append((start, text[start + 4 : close]))
+        parts.append(replacement)
         cursor = close + 3
     return "".join(parts), comments
+
+
+def extract_html_comments(text: str) -> tuple[str, list[tuple[int, str]]]:
+    """Split comments out, matching the glue-together renderer view."""
+    return _extract_html_comments(text, replacement="")
+
+
+def _html_comment_boundary_view(text: str) -> str:
+    """Replace comments with a word boundary for scans that require separators."""
+    visible, _comments = _extract_html_comments(text, replacement=" ")
+    return visible
 
 
 def _scan_finding_groups(raw: str, prepared: str) -> dict[str, list[tuple[int, str]]]:
@@ -1061,6 +1094,9 @@ def classify(text: str) -> dict:
     scp_limits.assert_within_limit(text, what="classify content")
     visible, comments = extract_html_comments(text)
     segments: list[tuple[str, int, str]] = [("text", 0, visible)]
+    boundary_visible = _html_comment_boundary_view(text)
+    if boundary_visible != visible:
+        segments.append(("text", 0, boundary_visible))
     for start, body in comments:
         if body.strip():
             segments.append(("html_comment", start, body))
