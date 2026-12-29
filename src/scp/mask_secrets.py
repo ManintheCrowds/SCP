@@ -93,6 +93,30 @@ REDACT_PATTERNS = [
         re.compile(r"-----BEGIN PRIVATE KEY-----[\s\S]*?-----END PRIVATE KEY-----"),
         "-----BEGIN PRIVATE KEY-----\n[REDACTED]\n-----END PRIVATE KEY-----",
     ),
+    # Typed PEM private keys (RSA, EC, DSA, OPENSSH, ENCRYPTED, ...), masked whole. A block
+    # with no END marker (cut-off content) is masked to the end of the text.
+    (
+        re.compile(
+            r"-----BEGIN ([A-Z0-9]+(?: [A-Z0-9]+)* )?PRIVATE KEY-----"
+            r"(?:[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----|[\s\S]*\Z)"
+        ),
+        lambda m: "-----BEGIN %sPRIVATE KEY-----\n[REDACTED]\n-----END %sPRIVATE KEY-----"
+        % (m.group(1) or "", m.group(1) or ""),
+    ),
+    # Bare provider tokens: no keyword nearby is needed.
+    (re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"), "[AWS_KEY_REDACTED]"),
+    (re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,255}"), "[GITHUB_TOKEN_REDACTED]"),
+    (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,255}"), "[GITHUB_TOKEN_REDACTED]"),
+    (re.compile(r"\bglpat-[A-Za-z0-9_-]{20,}"), "[GITLAB_TOKEN_REDACTED]"),
+    (re.compile(r"\bxox[abposre]-[A-Za-z0-9-]{10,}"), "[SLACK_TOKEN_REDACTED]"),
+    (re.compile(r"\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{10,}"), "[STRIPE_KEY_REDACTED]"),
+    (re.compile(r"\bsk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}"), "sk-[REDACTED]"),
+    (re.compile(r"\bsk-[A-Za-z0-9_-]{20,}"), "sk-[REDACTED]"),
+    (
+        re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),
+        "[JWT_REDACTED]",
+    ),
+    (re.compile(r"\bAIza[0-9A-Za-z_-]{30,}"), "[GOOGLE_KEY_REDACTED]"),
     (re.compile(r"\bsk-[a-zA-Z0-9]{20,}\b"), "sk-[REDACTED]"),
     (re.compile(r"\bSSN:\s*\d{3}-\d{2}-\d{4}\b"), "SSN: [REDACTED]"),
 ]

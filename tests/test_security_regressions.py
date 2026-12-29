@@ -88,6 +88,7 @@ def test_quarantine_rejects_oversized_content(tmp_path, monkeypatch) -> None:
 
 
 def test_quarantine_evicts_oldest_when_over_total(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("SCP_QUARANTINE_RETAIN_FULL", "1")  # exercises full-payload storage
     monkeypatch.setenv("SCP_QUARANTINE_DIR", str(tmp_path))
     monkeypatch.setenv("SCP_QUARANTINE_MAX_CONTENT_BYTES", "500")
     monkeypatch.setenv("SCP_QUARANTINE_MAX_TOTAL_BYTES", "1100")
@@ -113,6 +114,7 @@ def test_quarantine_evicts_oldest_when_over_total(tmp_path, monkeypatch) -> None
 
 
 def test_quarantine_eviction_does_not_delete_newly_returned_pair(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("SCP_QUARANTINE_RETAIN_FULL", "1")  # exercises full-payload storage
     monkeypatch.setenv("SCP_QUARANTINE_DIR", str(tmp_path))
     monkeypatch.setenv("SCP_QUARANTINE_MAX_CONTENT_BYTES", "600")
     monkeypatch.setenv("SCP_QUARANTINE_MAX_TOTAL_BYTES", "650")
@@ -140,6 +142,7 @@ def test_quarantine_evicts_old_entries_not_the_new_write_with_future_mtimes(
     tmp_path, monkeypatch
 ) -> None:
     """Same scenario as PR #74: several future-dated pairs, keep the new write."""
+    monkeypatch.setenv("SCP_QUARANTINE_RETAIN_FULL", "1")  # exercises full-payload storage
     monkeypatch.setenv("SCP_QUARANTINE_DIR", str(tmp_path))
     monkeypatch.setenv("SCP_QUARANTINE_MAX_CONTENT_BYTES", "500")
     monkeypatch.setenv("SCP_QUARANTINE_MAX_TOTAL_BYTES", "1000")
@@ -166,6 +169,7 @@ def test_quarantine_evicts_old_entries_not_the_new_write_with_future_mtimes(
 
 
 def test_quarantine_equal_mtime_does_not_evict_the_new_pair(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("SCP_QUARANTINE_RETAIN_FULL", "1")  # exercises full-payload storage
     monkeypatch.setenv("SCP_QUARANTINE_DIR", str(tmp_path))
     monkeypatch.setenv("SCP_QUARANTINE_MAX_CONTENT_BYTES", "600")
     monkeypatch.setenv("SCP_QUARANTINE_MAX_TOTAL_BYTES", "650")
@@ -237,6 +241,7 @@ def test_quarantine_partial_replace_leaves_no_orphan(tmp_path, monkeypatch) -> N
 
 
 def test_retention_does_not_purge_the_pair_just_written(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("SCP_QUARANTINE_RETAIN_FULL", "1")  # exercises full-payload storage
     monkeypatch.setenv("SCP_QUARANTINE_DIR", str(tmp_path))
     monkeypatch.setenv("SCP_QUARANTINE_RETENTION_DAYS_ON_WRITE", "1")
     monkeypatch.setenv("SCP_QUARANTINE_EVICT_OLDEST_ON_PRESSURE", "0")
@@ -288,8 +293,24 @@ def _pair_nbytes(txt: Path, meta: Path) -> int:
 
 
 def _incoming_quarantine_bytes(content: str, *, reason: str = "r", source: str = "s") -> int:
+    # Sidecar fields written since redacted quarantine, built the same way as the writer.
+    tier, matched_rules = scp_utils._detection_summary(content)
     meta = json.dumps(
-        {"quarantine_id": "a" * 32, "reason": reason, "source": source},
+        {
+            "quarantine_id": "a" * 32,
+            "reason": reason,
+            "source": source,
+            "storage": "full",
+            "content_hmac": "hmac-sha256:" + "0" * 64,
+            "content_bytes": len(content.encode("utf-8")),
+            "tier": tier,
+            "matched_rules": matched_rules,
+            **(
+                {"preview": scp_utils.quarantine_privacy.masked_preview(content, tier=tier)}
+                if scp_utils.quarantine_privacy.previews_enabled()
+                else {}
+            ),
+        },
         indent=2,
     )
     return len(content.encode("utf-8")) + len(meta.encode("utf-8"))
@@ -306,9 +327,11 @@ def _is_staged_delete(path: Path, qid: str) -> bool:
 
 
 def test_quarantine_retention_makes_room_when_eviction_disabled(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("SCP_QUARANTINE_RETAIN_FULL", "1")  # exercises full-payload storage
     monkeypatch.setenv("SCP_QUARANTINE_DIR", str(tmp_path))
-    monkeypatch.setenv("SCP_QUARANTINE_MAX_CONTENT_BYTES", "500")
-    monkeypatch.setenv("SCP_QUARANTINE_MAX_TOTAL_BYTES", "700")
+    # Limits raised from 500/700: sidecars grew with the redacted-record fields.
+    monkeypatch.setenv("SCP_QUARANTINE_MAX_CONTENT_BYTES", "700")
+    monkeypatch.setenv("SCP_QUARANTINE_MAX_TOTAL_BYTES", "1000")
     monkeypatch.setenv("SCP_QUARANTINE_EVICT_OLDEST_ON_PRESSURE", "0")
     monkeypatch.setenv("SCP_QUARANTINE_RETENTION_DAYS_ON_WRITE", "1")
 
@@ -326,10 +349,11 @@ def test_quarantine_retention_makes_room_when_eviction_disabled(tmp_path, monkey
     assert (tmp_path / "bbbbbbbb.txt").is_file()
     assert (tmp_path / "bbbbbbbb.json").is_file()
     assert (tmp_path / f"{out['quarantine_id']}.txt").is_file()
-    assert _quota_bytes(tmp_path) <= 700
+    assert _quota_bytes(tmp_path) <= 1000
 
 
 def test_quarantine_retention_and_eviction_both_on(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("SCP_QUARANTINE_RETAIN_FULL", "1")  # exercises full-payload storage
     monkeypatch.setenv("SCP_QUARANTINE_DIR", str(tmp_path))
     monkeypatch.setenv("SCP_QUARANTINE_EVICT_OLDEST_ON_PRESSURE", "1")
     monkeypatch.setenv("SCP_QUARANTINE_RETENTION_DAYS_ON_WRITE", "1")
@@ -355,6 +379,7 @@ def test_quarantine_retention_and_eviction_both_on(tmp_path, monkeypatch) -> Non
 
 
 def test_quarantine_retention_off_does_not_free_stale_bytes(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("SCP_QUARANTINE_RETAIN_FULL", "1")  # exercises full-payload storage
     monkeypatch.setenv("SCP_QUARANTINE_DIR", str(tmp_path))
     monkeypatch.delenv("SCP_QUARANTINE_RETENTION_DAYS_ON_WRITE", raising=False)
     monkeypatch.setenv("SCP_QUARANTINE_EVICT_OLDEST_ON_PRESSURE", "0")
@@ -362,20 +387,23 @@ def test_quarantine_retention_off_does_not_free_stale_bytes(tmp_path, monkeypatc
         tmp_path, "aaaaaaaa", "a" * 300, mtime=time.time() - 5 * 86400
     )
     before = _quota_bytes(tmp_path)
-    monkeypatch.setenv("SCP_QUARANTINE_MAX_CONTENT_BYTES", str(before))
-    monkeypatch.setenv("SCP_QUARANTINE_MAX_TOTAL_BYTES", str(before))
+    # The new entry fits on its own, but not next to the stale pair that retention-off keeps.
+    incoming = _incoming_quarantine_bytes("n" * 40)
+    monkeypatch.setenv("SCP_QUARANTINE_MAX_CONTENT_BYTES", "40")
+    monkeypatch.setenv("SCP_QUARANTINE_MAX_TOTAL_BYTES", str(before + incoming - 1))
 
     def fail_replace(src, dst):
         raise AssertionError(f"write attempted: {dst}")
 
     monkeypatch.setattr(os, "replace", fail_replace)
-    with pytest.raises(ValueError, match="quarantine storage full"):
+    with pytest.raises(ValueError, match=r"^quarantine storage full \("):
         scp_utils.quarantine("n" * 40, reason="r", source="s")
     assert txt.is_file() and meta.is_file()
     assert _quota_bytes(tmp_path) == before
 
 
 def test_quarantine_eviction_unchanged_when_retention_off(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("SCP_QUARANTINE_RETAIN_FULL", "1")  # exercises full-payload storage
     monkeypatch.setenv("SCP_QUARANTINE_DIR", str(tmp_path))
     monkeypatch.delenv("SCP_QUARANTINE_RETENTION_DAYS_ON_WRITE", raising=False)
     monkeypatch.setenv("SCP_QUARANTINE_EVICT_OLDEST_ON_PRESSURE", "1")
@@ -415,6 +443,7 @@ def test_retention_equal_and_future_mtimes_are_not_reclaimed(tmp_path, monkeypat
 
 
 def test_retention_just_older_than_cutoff_is_purged(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("SCP_QUARANTINE_RETAIN_FULL", "1")  # exercises full-payload storage
     frozen = 1_800_000_000.0
     monkeypatch.setattr(quarantine_limits.time, "time", lambda: frozen)
     monkeypatch.setenv("SCP_QUARANTINE_DIR", str(tmp_path))
@@ -455,6 +484,7 @@ def test_retention_forecast_keeps_protected_and_layout_bytes(tmp_path, monkeypat
 
 
 def test_retention_layout_stale_bytes_make_room(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("SCP_QUARANTINE_RETAIN_FULL", "1")  # exercises full-payload storage
     monkeypatch.setenv("SCP_QUARANTINE_DIR", str(tmp_path))
     monkeypatch.setenv("SCP_QUARANTINE_EVICT_OLDEST_ON_PRESSURE", "0")
     monkeypatch.setenv("SCP_QUARANTINE_RETENTION_DAYS_ON_WRITE", "1")
@@ -496,6 +526,7 @@ def test_retention_fresh_layout_bytes_still_block(tmp_path, monkeypatch) -> None
 
 
 def test_retention_stage_failure_rolls_back_new_pair(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("SCP_QUARANTINE_RETAIN_FULL", "1")  # exercises full-payload storage
     monkeypatch.setenv("SCP_QUARANTINE_DIR", str(tmp_path))
     monkeypatch.setenv("SCP_QUARANTINE_EVICT_OLDEST_ON_PRESSURE", "0")
     monkeypatch.setenv("SCP_QUARANTINE_RETENTION_DAYS_ON_WRITE", "1")
@@ -543,6 +574,7 @@ def test_retention_stage_failure_rolls_back_new_pair(tmp_path, monkeypatch) -> N
 def test_retention_cleanup_failure_does_not_fail_committed_write(
     tmp_path, monkeypatch
 ) -> None:
+    monkeypatch.setenv("SCP_QUARANTINE_RETAIN_FULL", "1")  # exercises full-payload storage
     monkeypatch.setenv("SCP_QUARANTINE_DIR", str(tmp_path))
     monkeypatch.setenv("SCP_QUARANTINE_EVICT_OLDEST_ON_PRESSURE", "0")
     monkeypatch.setenv("SCP_QUARANTINE_RETENTION_DAYS_ON_WRITE", "1")
@@ -571,6 +603,7 @@ def test_retention_cleanup_failure_does_not_fail_committed_write(
 def test_eviction_cleanup_failure_does_not_fail_committed_write(
     tmp_path, monkeypatch
 ) -> None:
+    monkeypatch.setenv("SCP_QUARANTINE_RETAIN_FULL", "1")  # exercises full-payload storage
     monkeypatch.setenv("SCP_QUARANTINE_DIR", str(tmp_path))
     monkeypatch.setenv("SCP_QUARANTINE_EVICT_OLDEST_ON_PRESSURE", "1")
     now = time.time()
@@ -598,6 +631,7 @@ def test_eviction_cleanup_failure_does_not_fail_committed_write(
 def test_staged_cleanup_failure_blocks_future_quarantine_writes(
     tmp_path, monkeypatch
 ) -> None:
+    monkeypatch.setenv("SCP_QUARANTINE_RETAIN_FULL", "1")  # exercises full-payload storage
     monkeypatch.setenv("SCP_QUARANTINE_DIR", str(tmp_path))
     monkeypatch.setenv("SCP_QUARANTINE_EVICT_OLDEST_ON_PRESSURE", "0")
     monkeypatch.setenv("SCP_QUARANTINE_RETENTION_DAYS_ON_WRITE", "1")
@@ -655,6 +689,7 @@ def test_retention_clock_skew_after_forecast_rolls_back(tmp_path, monkeypatch) -
 
 
 def test_concurrent_retention_writes_stay_within_quota(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("SCP_QUARANTINE_RETAIN_FULL", "1")  # exercises full-payload storage
     monkeypatch.setenv("SCP_QUARANTINE_DIR", str(tmp_path))
     monkeypatch.setenv("SCP_QUARANTINE_EVICT_OLDEST_ON_PRESSURE", "0")
     monkeypatch.setenv("SCP_QUARANTINE_RETENTION_DAYS_ON_WRITE", "1")
@@ -693,7 +728,7 @@ def test_concurrent_retention_writes_stay_within_quota(tmp_path, monkeypatch) ->
     assert all(not thread.is_alive() for thread in threads)
     assert len(results) == 1
     assert len(errors) == 3
-    assert all("SCP_QUARANTINE_MAX_TOTAL_BYTES" in item for item in errors)
+    assert all(item.startswith("quarantine storage full (") for item in errors)
     assert fresh_txt.is_file()
     assert not (tmp_path / "aaaaaaaa.txt").exists()
     assert (tmp_path / f"{results[0]}.txt").is_file()
@@ -722,6 +757,7 @@ def test_evict_skips_deletion_when_protected_pair_cannot_fit(tmp_path) -> None:
 
 
 def test_concurrent_quarantine_writes_do_not_overlap_eviction(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("SCP_QUARANTINE_RETAIN_FULL", "1")  # exercises full-payload storage
     monkeypatch.setenv("SCP_QUARANTINE_DIR", str(tmp_path))
     monkeypatch.setenv("SCP_QUARANTINE_MAX_CONTENT_BYTES", "500")
     monkeypatch.setenv("SCP_QUARANTINE_MAX_TOTAL_BYTES", "5000")
@@ -865,6 +901,7 @@ def test_prepare_quarantine_write_requires_layout_subdirs(tmp_path) -> None:
 
 def test_root_write_evicts_oldest_registry_fetch_layout(tmp_path, monkeypatch) -> None:
     """Total pressure on a root write must evict oldest pairs under registry_fetch/."""
+    monkeypatch.setenv("SCP_QUARANTINE_RETAIN_FULL", "1")  # exercises full-payload storage
     monkeypatch.setenv("SCP_QUARANTINE_DIR", str(tmp_path))
     monkeypatch.setenv("SCP_QUARANTINE_MAX_CONTENT_BYTES", "500")
     monkeypatch.setenv("SCP_QUARANTINE_MAX_TOTAL_BYTES", "1000")
@@ -904,7 +941,8 @@ def test_list_and_purge_include_registry_fetch_layout(tmp_path, monkeypatch) -> 
 
     listed = scp_utils.list_quarantine()
     assert any(e["quarantine_id"] == qid for e in listed)
-    assert any(scp_utils.REGISTRY_FETCH_LAYOUT in e.get("path", "") for e in listed if e["quarantine_id"] == qid)
+    assert any(e.get("layout") == scp_utils.REGISTRY_FETCH_LAYOUT for e in listed if e["quarantine_id"] == qid)
+    assert all("path" not in e for e in listed)
 
     purged = scp_utils.purge_quarantine(quarantine_id=qid)
     assert purged["purged"] == 1
@@ -957,6 +995,7 @@ def test_registry_fetch_layout_symlink_is_not_trusted(tmp_path, monkeypatch) -> 
 def test_quarantine_failed_content_write_does_not_evict_existing_entries(
     tmp_path, monkeypatch
 ) -> None:
+    monkeypatch.setenv("SCP_QUARANTINE_RETAIN_FULL", "1")  # exercises full-payload storage
     monkeypatch.setenv("SCP_QUARANTINE_DIR", str(tmp_path))
     monkeypatch.setenv("SCP_QUARANTINE_MAX_CONTENT_BYTES", "500")
     monkeypatch.setenv("SCP_QUARANTINE_MAX_TOTAL_BYTES", "1100")
@@ -994,6 +1033,7 @@ def test_quarantine_failed_content_write_does_not_evict_existing_entries(
 def test_quarantine_failed_commit_does_not_evict_existing_entries(
     tmp_path, monkeypatch
 ) -> None:
+    monkeypatch.setenv("SCP_QUARANTINE_RETAIN_FULL", "1")  # exercises full-payload storage
     monkeypatch.setenv("SCP_QUARANTINE_DIR", str(tmp_path))
     monkeypatch.setenv("SCP_QUARANTINE_MAX_CONTENT_BYTES", "500")
     monkeypatch.setenv("SCP_QUARANTINE_MAX_TOTAL_BYTES", "1100")
@@ -1042,6 +1082,7 @@ def test_quarantine_oversized_content_rejected_before_temp_write(
 
 
 def test_quarantine_does_not_overwrite_existing_id_pair(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("SCP_QUARANTINE_RETAIN_FULL", "1")  # exercises full-payload storage
     monkeypatch.setenv("SCP_QUARANTINE_DIR", str(tmp_path))
     taken = "deadbeef" + ("0" * 24)
     next_id = "feedface" + ("0" * 24)

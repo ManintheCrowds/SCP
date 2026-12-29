@@ -58,15 +58,27 @@ def _encounter_dir() -> Path | None:
     return resolved
 
 
-def _sanitize_for_log(content: str, tier: str) -> str:
-    """Redact secrets then truncate for durable encounter logs."""
-    from . import mask_secrets
+# Encounter previews were up to 500 (injection) / 2000 (reversal) characters.
+# They are now a short masked preview, same as redacted quarantine records.
+ENCOUNTER_PREVIEW_CHARS = 120
+# Written instead of a preview unless SCP_QUARANTINE_PREVIEWS is enabled.
+ENCOUNTER_NO_PREVIEW = "[REDACTED: content preview not stored]"
 
-    redacted = mask_secrets.mask(content)
+
+def _sanitize_for_log(content: str, tier: str) -> str:
+    """Redact secrets and detected phrases, then keep only a short preview."""
+    from . import quarantine_privacy
+
+    # The hook only fires for injection/reversal content, so the preview is the fixed
+    # "withheld" marker: flagged text never reaches the log, masked or not.
+    if quarantine_privacy.previews_enabled():
+        preview = quarantine_privacy.masked_preview(content, limit=ENCOUNTER_PREVIEW_CHARS, tier=tier)
+    else:
+        # Default: no content-derived text at all, not even a masked one.
+        preview = ENCOUNTER_NO_PREVIEW
     if tier == "injection":
-        preview = redacted[:500]
-        return f"[auto] SCP injection-tier detection (preview truncated)\n{preview}"
-    return f"[auto] SCP reversal-tier detection\n{redacted[:2000]}"
+        return f"[auto] SCP injection-tier detection (preview withheld)\n{preview}"
+    return f"[auto] SCP reversal-tier detection (preview withheld)\n{preview}"
 
 
 def maybe_log_encounter(

@@ -92,7 +92,7 @@ def scp_contain(content: str, wrapper: str = "markdown_fence") -> str:
 
 @mcp.tool()
 def scp_quarantine(content: str, reason: str, source: str) -> str:
-    """Quarantine suspect content to isolated storage. Returns {quarantine_id, path}."""
+    """Quarantine suspect content. Stores a redacted record by default (full payload only with SCP_QUARANTINE_RETAIN_FULL=1). Returns {quarantine_id, storage, content_hmac, path}; for redacted entries path is the metadata sidecar."""
     try:
         return json.dumps(scp_utils.quarantine(content, reason=reason, source=source))
     except Exception as e:
@@ -101,7 +101,7 @@ def scp_quarantine(content: str, reason: str, source: str) -> str:
 
 @mcp.tool()
 def scp_list_quarantine() -> str:
-    """List quarantine entries. Returns [{quarantine_id, reason, source, path}]."""
+    """List quarantine entries as ids and metadata. Never returns on-disk paths. Returns [{quarantine_id, reason, source, storage, payload_retained, content_hmac?, tier?, matched_rules?, preview? (only with SCP_QUARANTINE_PREVIEWS=1), layout?}]."""
     try:
         return json.dumps(scp_utils.list_quarantine())
     except Exception as e:
