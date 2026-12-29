@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import stat
 import sys
 from pathlib import Path
 
@@ -111,6 +112,48 @@ def _loaded_from_head(root: Path) -> bool:
     return True
 
 
+# Reviewed binary assets: exact relative path -> SHA-256 of the exact bytes.
+# A new or changed binary asset fails closed until it is reviewed and pinned here.
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+_PINNED_BINARY_ASSETS = {
+    "docs/assets/scp-opengraph-1280x640.png": (
+        "c3f3ca3fbd78314dd8b6a08b82cc90a35578be92a0e958921672d20f8fa163dc"
+    ),
+}
+
+
+def _is_pinned_binary_asset(path: Path, root: Path) -> bool:
+    """True only for an unchanged, reviewed image at its approved path."""
+    try:
+        if ".." in path.parts:
+            return False
+        absolute = path if path.is_absolute() else Path.cwd() / path
+        rel_path = absolute.relative_to(root)
+        expected = _PINNED_BINARY_ASSETS.get(rel_path.as_posix())
+        if expected is None:
+            return False
+        if any(part.lower().startswith(".env") for part in path.parts):
+            return False
+        current = root
+        for part in rel_path.parts:
+            current = current / part
+            if current.is_symlink():
+                return False
+        if absolute.resolve() != root / rel_path:
+            return False
+        if not stat.S_ISREG(absolute.lstat().st_mode):
+            return False
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        with os.fdopen(os.open(absolute, flags | getattr(os, "O_BINARY", 0)), "rb") as handle:
+            data = handle.read()
+        return (
+            data.startswith(_PNG_SIGNATURE)
+            and hashlib.sha256(data).hexdigest() == expected
+        )
+    except (OSError, ValueError, RuntimeError):
+        return False
+
+
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     raw_root = os.environ.get("SCP_MASK_CHECK_ROOT")
@@ -127,7 +170,13 @@ def main(argv: list[str] | None = None) -> int:
     for path in targets:
         try:
             text = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+        except UnicodeDecodeError:
+            if _is_pinned_binary_asset(path, root):
+                continue
+            print(f"unreadable {path}", file=sys.stderr)
+            failed = True
+            continue
+        except OSError:
             print(f"unreadable {path}", file=sys.stderr)
             failed = True
             continue
