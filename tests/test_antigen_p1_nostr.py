@@ -182,6 +182,21 @@ def test_fetch_402_surfaces_metadata(issuer):
     assert exc.value.reason == "payment_required"
     assert exc.value.l402 is not None
     assert exc.value.l402["status"] == 402
+    mock_resp.close.assert_called_once()
+
+
+def test_fetch_non_200_closes_streamed_response(issuer):
+    bare = "a" * 64
+    mock_resp = MagicMock()
+    mock_resp.status_code = 500
+    mock_resp.headers = {}
+
+    with patch("scp.antigen_nostr.requests.Session.get", return_value=mock_resp):
+        with pytest.raises(nostr.FetchError) as exc:
+            nostr.fetch_payload(PAYLOAD_URL, bare)
+    assert exc.value.reason == "http_error"
+    assert exc.value.status == 500
+    mock_resp.close.assert_called_once()
 
 
 def test_e2e_discover_fetch_import_quarantine_only(issuer):
