@@ -943,6 +943,7 @@ def _compile_poison_phrase(phrase: str) -> re.Pattern[str]:
         if inner:
             return re.compile(r"<\s*" + re.escape(inner) + r"\s*>", re.IGNORECASE)
     escaped = re.escape(stripped).replace(r"\ ", r"\s+")
+    escaped = escaped.replace("don't", r"don'?\s*t")
     ends_alnum = stripped[-1].isalnum()
     if stripped.startswith("."):
         prefix = r"(?<![\w.])"
@@ -969,6 +970,17 @@ def scan_tool_poisoning(text: str) -> list[tuple[int, str, str, str]]:
     """Return (offset, match, phrase, severity) for tool-poisoning phrases."""
     findings: list[tuple[int, str, str, str]] = []
     for phrase, severity in _tool_poison_entries():
+        for match in _compile_poison_phrase(phrase).finditer(text):
+            findings.append((match.start(), match.group(0), phrase, severity))
+    return findings
+
+
+def scan_boundary_tool_poisoning(text: str) -> list[tuple[int, str, str, str]]:
+    """Scan word-style tool-poisoning phrases in a boundary-preserving view."""
+    findings: list[tuple[int, str, str, str]] = []
+    for phrase, severity in _tool_poison_entries():
+        if not re.search(r"\s", phrase.strip()):
+            continue
         for match in _compile_poison_phrase(phrase).finditer(text):
             findings.append((match.start(), match.group(0), phrase, severity))
     return findings
@@ -1002,6 +1014,33 @@ def extract_html_comments(text: str) -> tuple[str, list[tuple[int, str]]]:
     return "".join(parts), comments
 
 
+def _visible_text_with_comment_boundaries(text: str) -> str | None:
+    """Return a visible-text view where bridged comments become a word boundary."""
+    parts: list[str] = []
+    cursor = 0
+    length = len(text)
+    bridged = False
+    while cursor < length:
+        start = text.find("<!--", cursor)
+        if start < 0:
+            parts.append(text[cursor:])
+            break
+        parts.append(text[cursor:start])
+        close = text.find("-->", start + 4)
+        if close < 0:
+            break
+        after = close + 3
+        left = start > 0 and not text[start - 1].isspace()
+        right = after < length and not text[after].isspace()
+        if left and right:
+            parts.append(" ")
+            bridged = True
+        cursor = after
+    if not bridged:
+        return None
+    return "".join(parts)
+
+
 def _scan_finding_groups(raw: str, prepared: str) -> dict[str, list[tuple[int, str]]]:
     return {
         "override_phrases": scan_override_phrases(prepared),
@@ -1015,6 +1054,29 @@ def _scan_finding_groups(raw: str, prepared: str) -> dict[str, list[tuple[int, s
         "morse_like": scan_morse_like(prepared),
         "encoding_blocks": scan_encoding_blocks(prepared),
         "homoglyphs": scan_homoglyphs(prepared),
+        "multilingual_override": scan_multilingual_override(prepared),
+        "semantic_aliases": scan_semantic_aliases(prepared),
+        "jailbreak_mythic": scan_jailbreak_mythic(prepared),
+        "hostile_ux": scan_hostile_ux(prepared),
+    }
+
+
+def _scan_boundary_finding_groups(prepared: str) -> dict[str, list[tuple[int, str]]]:
+    # The boundary view is only for word phrases. Path-like detectors still use
+    # the glued renderer view so comments cannot synthesize ".env" from
+    # benign strings such as "manifest<!-- note -->.env".
+    return {
+        "override_phrases": scan_override_phrases(prepared),
+        "leetspeak_phrases": scan_leetspeak(prepared),
+        "hidden_unicode": [],
+        "null_byte": [],
+        "path_traversal": [],
+        "encoding_evasion_rot": [],
+        "reversal_phrases": scan_reversal_phrases(prepared),
+        "power_words": scan_power_words(prepared),
+        "morse_like": [],
+        "encoding_blocks": [],
+        "homoglyphs": [],
         "multilingual_override": scan_multilingual_override(prepared),
         "semantic_aliases": scan_semantic_aliases(prepared),
         "jailbreak_mythic": scan_jailbreak_mythic(prepared),
@@ -1060,19 +1122,26 @@ def reconcile_severity(result: dict) -> None:
 def classify(text: str) -> dict:
     scp_limits.assert_within_limit(text, what="classify content")
     visible, comments = extract_html_comments(text)
-    segments: list[tuple[str, int, str]] = [("text", 0, visible)]
+    segments: list[tuple[str, int, str, bool]] = [("text", 0, visible, False)]
+    boundary_visible = _visible_text_with_comment_boundaries(text)
+    if boundary_visible is not None and boundary_visible != visible:
+        segments.append(("text", 0, boundary_visible, True))
     for start, body in comments:
         if body.strip():
-            segments.append(("html_comment", start, body))
+            segments.append(("html_comment", start, body, False))
 
     legacy: dict[str, list[tuple[int, str]]] = {key: [] for key in _FINDING_CATEGORY}
     poison_notes: list[dict[str, object]] = []
     concealed_notes: list[dict[str, object]] = []
     severities: list[str] = []
 
-    for segment, source_offset, raw in segments:
+    for segment, source_offset, raw, boundary_only in segments:
         prepared = _prepare_text_for_scan(raw)
-        for key, hits in _scan_finding_groups(raw, prepared).items():
+        if boundary_only:
+            groups = _scan_boundary_finding_groups(prepared)
+        else:
+            groups = _scan_finding_groups(raw, prepared)
+        for key, hits in groups.items():
             base = _base_severity_for_key(key)
             severity = base if segment == "text" else _severity_for_concealment(base, key)
             category = _FINDING_CATEGORY[key]
@@ -1091,7 +1160,11 @@ def classify(text: str) -> dict:
                             base_severity=base,
                         )
                     )
-        for offset, match, phrase, base in scan_tool_poisoning(prepared):
+        if boundary_only:
+            poison_hits = scan_boundary_tool_poisoning(prepared)
+        else:
+            poison_hits = scan_tool_poisoning(prepared)
+        for offset, match, phrase, base in poison_hits:
             severity = base if segment == "text" else _severity_for_concealment(base, "tool_poisoning")
             note = _location_record(
                 category="tool_poisoning",
