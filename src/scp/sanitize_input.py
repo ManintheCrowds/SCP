@@ -934,14 +934,21 @@ def _compile_poison_phrase(phrase: str) -> re.Pattern[str]:
     """Match a registry phrase literally, with flexible whitespace.
 
     Dotted filenames such as ``.env`` must be a whole path segment so
-    ``manifest.env`` and ``.env.example`` do not match. Instruction tags match
-    the angle-bracket form only, so the word "important" does not.
+    ``manifest.env`` does not match. ``.env`` also matches secret-bearing
+    suffixes like ``.env.local`` while sparing template files such as
+    ``.env.example``. Instruction tags match the angle-bracket form only, so the
+    word "important" does not.
     """
     stripped = phrase.strip()
     if len(stripped) >= 3 and stripped[0] == "<" and stripped[-1] == ">":
         inner = stripped[1:-1].strip()
         if inner:
             return re.compile(r"<\s*" + re.escape(inner) + r"\s*>", re.IGNORECASE)
+    if stripped == ".env":
+        return re.compile(
+            r"(?<![\w.])\.env(?!(?:\.(?:example|sample|template|dist))\b)(?!\w)",
+            re.IGNORECASE,
+        )
     escaped = re.escape(stripped).replace(r"\ ", r"\s+")
     ends_alnum = stripped[-1].isalnum()
     if stripped.startswith("."):
