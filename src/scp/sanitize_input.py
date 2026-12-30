@@ -974,14 +974,16 @@ def scan_tool_poisoning(text: str) -> list[tuple[int, str, str, str]]:
     return findings
 
 
-def extract_html_comments(text: str) -> tuple[str, list[tuple[int, str]]]:
+def extract_html_comments(text: str, replacement: str = "") -> tuple[str, list[tuple[int, str]]]:
     """Split ``<!-- ... -->`` comments out of text.
 
     Each full comment is removed from the visible text, matching how HTML
-    comments disappear for renderers. Comment bodies are returned separately as
-    ``(start, body)`` where ``start`` is the index of ``<!--`` in ``text``. A
-    missing closer runs to the end of the input. One forward ``str.find`` walk
-    stays linear when many comments are left unclosed.
+    comments disappear for renderers. ``replacement`` can preserve a boundary
+    where a comment was stripped, so word-delimited scanner phrases do not glue
+    together. Comment bodies are returned separately as ``(start, body)`` where
+    ``start`` is the index of ``<!--`` in ``text``. A missing closer runs to the
+    end of the input. One forward ``str.find`` walk stays linear when many
+    comments are left unclosed.
     """
     parts: list[str] = []
     comments: list[tuple[int, str]] = []
@@ -996,8 +998,10 @@ def extract_html_comments(text: str) -> tuple[str, list[tuple[int, str]]]:
         close = text.find("-->", start + 4)
         if close < 0:
             comments.append((start, text[start + 4 :]))
+            parts.append(replacement)
             break
         comments.append((start, text[start + 4 : close]))
+        parts.append(replacement)
         cursor = close + 3
     return "".join(parts), comments
 
@@ -1061,6 +1065,10 @@ def classify(text: str) -> dict:
     scp_limits.assert_within_limit(text, what="classify content")
     visible, comments = extract_html_comments(text)
     segments: list[tuple[str, int, str]] = [("text", 0, visible)]
+    if comments:
+        visible_with_boundaries, _ = extract_html_comments(text, replacement=" ")
+        if visible_with_boundaries != visible:
+            segments.append(("text", 0, visible_with_boundaries))
     for start, body in comments:
         if body.strip():
             segments.append(("html_comment", start, body))
