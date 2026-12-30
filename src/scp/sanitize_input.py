@@ -1002,6 +1002,25 @@ def extract_html_comments(text: str) -> tuple[str, list[tuple[int, str]]]:
     return "".join(parts), comments
 
 
+def _html_comment_boundary_text(text: str) -> str:
+    """Return visible text with each HTML comment replaced by one boundary space."""
+    parts: list[str] = []
+    cursor = 0
+    length = len(text)
+    while cursor < length:
+        start = text.find("<!--", cursor)
+        if start < 0:
+            parts.append(text[cursor:])
+            break
+        parts.append(text[cursor:start])
+        parts.append(" ")
+        close = text.find("-->", start + 4)
+        if close < 0:
+            break
+        cursor = close + 3
+    return "".join(parts)
+
+
 def _scan_finding_groups(raw: str, prepared: str) -> dict[str, list[tuple[int, str]]]:
     return {
         "override_phrases": scan_override_phrases(prepared),
@@ -1061,6 +1080,13 @@ def classify(text: str) -> dict:
     scp_limits.assert_within_limit(text, what="classify content")
     visible, comments = extract_html_comments(text)
     segments: list[tuple[str, int, str]] = [("text", 0, visible)]
+    if comments:
+        # Scan both the renderer view (comments removed) and a word-boundary view.
+        # The first catches path splits such as ".<!-- -->env"; the second catches
+        # phrases such as "ignore<!-- -->previous instructions".
+        boundary_visible = _html_comment_boundary_text(text)
+        if boundary_visible != visible:
+            segments.append(("text", 0, boundary_visible))
     for start, body in comments:
         if body.strip():
             segments.append(("html_comment", start, body))
