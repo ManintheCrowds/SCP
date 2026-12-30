@@ -313,7 +313,7 @@ def test_websocket_relay_skips_blocked_resolution_and_disables_redirects(monkeyp
             return None
 
         def recv(self):
-            return '["OK"]'
+            return '["OK", "1", true, ""]'
 
         def close(self):
             return None
@@ -578,7 +578,7 @@ def test_websocket_pins_first_answer_when_resolver_rebinding(monkeypatch):
             return None
 
         def recv(self):
-            return '["OK"]'
+            return '["OK", "1", true, ""]'
 
         def close(self):
             return None
