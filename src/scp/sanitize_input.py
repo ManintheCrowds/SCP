@@ -942,7 +942,15 @@ def _compile_poison_phrase(phrase: str) -> re.Pattern[str]:
         inner = stripped[1:-1].strip()
         if inner:
             return re.compile(r"<\s*" + re.escape(inner) + r"\s*>", re.IGNORECASE)
-    escaped = re.escape(stripped).replace(r"\ ", r"\s+")
+    escaped_parts: list[str] = []
+    for char in stripped:
+        if char.isspace():
+            escaped_parts.append(r"\s+")
+        elif char in "._-/\\'":
+            escaped_parts.append(r"\s*" + re.escape(char) + r"\s*")
+        else:
+            escaped_parts.append(re.escape(char))
+    escaped = "".join(escaped_parts)
     ends_alnum = stripped[-1].isalnum()
     if stripped.startswith("."):
         prefix = r"(?<![\w.])"
@@ -1000,6 +1008,25 @@ def extract_html_comments(text: str) -> tuple[str, list[tuple[int, str]]]:
         comments.append((start, text[start + 4 : close]))
         cursor = close + 3
     return "".join(parts), comments
+
+
+def _html_comments_as_boundaries(text: str) -> str:
+    """Replace each HTML comment with a space for word-boundary scans."""
+    parts: list[str] = []
+    cursor = 0
+    length = len(text)
+    while cursor < length:
+        start = text.find("<!--", cursor)
+        if start < 0:
+            parts.append(text[cursor:])
+            break
+        parts.append(text[cursor:start])
+        parts.append(" ")
+        close = text.find("-->", start + 4)
+        if close < 0:
+            break
+        cursor = close + 3
+    return "".join(parts)
 
 
 def _scan_finding_groups(raw: str, prepared: str) -> dict[str, list[tuple[int, str]]]:
@@ -1061,6 +1088,9 @@ def classify(text: str) -> dict:
     scp_limits.assert_within_limit(text, what="classify content")
     visible, comments = extract_html_comments(text)
     segments: list[tuple[str, int, str]] = [("text", 0, visible)]
+    boundary_visible = _html_comments_as_boundaries(text)
+    if boundary_visible != visible:
+        segments.append(("text", 0, boundary_visible))
     for start, body in comments:
         if body.strip():
             segments.append(("html_comment", start, body))
