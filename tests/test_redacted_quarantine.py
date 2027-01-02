@@ -213,11 +213,12 @@ def test_posix_dir_and_files_are_owner_only(qroot, monkeypatch):
 
 
 @POSIX_ONLY
-def test_posix_existing_loose_dir_is_tightened(qroot):
+def test_posix_existing_loose_dir_fails_without_chmod(qroot):
     qroot.mkdir(parents=True)
     os.chmod(qroot, 0o755)
-    scp_utils.quarantine(PAYLOAD, reason="r", source="s")
-    assert stat.S_IMODE(qroot.stat().st_mode) == 0o700
+    with pytest.raises(PermissionError, match="quarantine directory is readable by others"):
+        scp_utils.quarantine(PAYLOAD, reason="r", source="s")
+    assert stat.S_IMODE(qroot.stat().st_mode) == 0o755
 
 
 def test_symlinked_quarantine_dir_is_refused(tmp_path, monkeypatch):
@@ -266,6 +267,16 @@ def test_windows_icacls_failure_fails_closed(qroot, monkeypatch):
     with pytest.raises(PermissionError):
         scp_utils.quarantine(PAYLOAD, reason="r", source="s")
     assert not qroot.exists() or list(qroot.glob("*.json")) == []
+
+
+def test_windows_existing_empty_dir_fails_without_acl_rewrite(qroot, monkeypatch):
+    calls: list[list[str]] = []
+    qroot.mkdir(parents=True)
+    monkeypatch.setattr(quarantine_privacy, "IS_WINDOWS", True)
+    monkeypatch.setattr(quarantine_privacy, "_run_icacls", lambda args: calls.append(args))
+    with pytest.raises(PermissionError, match="quarantine directory privacy cannot be verified"):
+        scp_utils.quarantine(PAYLOAD, reason="r", source="s")
+    assert calls == []
 
 
 # --- 4. thorough deletion -----------------------------------------------------
