@@ -23,7 +23,8 @@ _SKIP_PARTS = {
 }
 
 # Trees the checker used to skip. Source modules stay out of the scan
-# because assignment patterns also match ordinary `key = name` code.
+# because assignment patterns also match ordinary `key = name` code; Markdown
+# is scanned anywhere because gitleaks intentionally allowlists documentation.
 _CHECK_PARTS = frozenset({"docs", "fixtures", "tests", ".cursor"})
 
 
@@ -53,7 +54,13 @@ def iter_targets(root: Path) -> list[Path]:
         name = path.name.lower()
         in_checked_tree = any(part in _CHECK_PARTS for part in rel_parts)
         in_state = "state" in rel_parts
-        if name.startswith(".env") or name in {"handoff.md", "handoff.txt"} or in_state or in_checked_tree:
+        if (
+            name.startswith(".env")
+            or name.endswith(".md")
+            or name in {"handoff.txt"}
+            or in_state
+            or in_checked_tree
+        ):
             chosen.append(path)
     return chosen
 

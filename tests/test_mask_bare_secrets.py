@@ -92,6 +92,18 @@ def test_zero_width_split_token_is_masked_in_preview():
     assert token[6:] not in preview
 
 
+def test_zero_width_split_token_is_masked_and_detected():
+    token = BARE_TOKENS["github_ghp"]
+    split = token[:8] + "\u200b" + token[8:]
+    text = f"value={split}"
+
+    assert mask_secrets.has_secrets(text)
+    masked = mask_secrets.mask(text)
+    assert token not in masked
+    assert split not in masked
+    assert token[8:] not in masked
+
+
 @pytest.fixture
 def qroot(tmp_path, monkeypatch):
     root = tmp_path / "quarantine"

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 
 # RFC-ish bounds (avoid catastrophic backtracking on long almost-email strings).
 _EMAIL_LOCAL_MAX = 64
@@ -129,11 +130,31 @@ _PERSONAL_TOKEN = re.compile(
 )
 
 
-def mask(text: str) -> str:
+def _strip_format_chars(text: str) -> str:
+    return "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
+
+
+def _mask_patterns(text: str) -> str:
     result = text
     for pattern, replacement in REDACT_PATTERNS:
         result = pattern.sub(replacement, result)
     return _mask_emails_linear(result)
+
+
+def _has_credential_pattern(text: str) -> bool:
+    if _PERSONAL_TOKEN.search(text):
+        return True
+    for pattern, _replacement in REDACT_PATTERNS:
+        if pattern.search(text):
+            return True
+    return False
+
+
+def mask(text: str) -> str:
+    normalized = _strip_format_chars(text)
+    if normalized != text and _has_credential_pattern(normalized):
+        return _mask_patterns(normalized)
+    return _mask_patterns(text)
 
 
 def has_secrets(text: str) -> bool:
@@ -141,11 +162,10 @@ def has_secrets(text: str) -> bool:
 
     Email addresses alone do not count. mask() still redacts those.
     The personal-token shape is included so a value built at runtime fails
-    the mask checker. Redaction behavior of mask() is unchanged.
+    the mask checker. Zero-width and other format characters are ignored so
+    a split credential is still treated as visible.
     """
-    if _PERSONAL_TOKEN.search(text):
+    if _has_credential_pattern(text):
         return True
-    for pattern, _replacement in REDACT_PATTERNS:
-        if pattern.search(text):
-            return True
-    return False
+    normalized = _strip_format_chars(text)
+    return normalized != text and _has_credential_pattern(normalized)
