@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from scp import mask_secrets, quarantine_limits, sanitize_input, scp_utils
+from scp import mask_secrets, quarantine_limits, quarantine_privacy, sanitize_input, scp_utils
 
 
 def test_contain_markdown_uses_longer_fence_than_payload() -> None:
@@ -1010,16 +1010,16 @@ def test_quarantine_failed_content_write_does_not_evict_existing_entries(
         os.utime(tmp_path / f"{qid}.txt", (ts, ts))
         os.utime(tmp_path / f"{qid}.json", (ts, ts))
 
-    original_write_text = type(tmp_path).write_text
+    original_open = quarantine_privacy.os.open
 
-    def fail_new_content_write(self, data, *args, **kwargs):
-        new_txt = self.suffix == ".txt" and self.stem not in {"aaaaaaaa", "bbbbbbbb"}
-        staged_txt = self.name.endswith(".txt.tmp")
-        if self.parent == tmp_path and (new_txt or staged_txt):
+    def fail_new_content_write(path, flags, mode=0o777, *args, **kwargs):
+        p = Path(path)
+        staged_txt = p.name.endswith(".txt.tmp")
+        if p.parent == tmp_path and staged_txt:
             raise OSError("disk full")
-        return original_write_text(self, data, *args, **kwargs)
+        return original_open(path, flags, mode, *args, **kwargs)
 
-    monkeypatch.setattr(type(tmp_path), "write_text", fail_new_content_write)
+    monkeypatch.setattr(quarantine_privacy.os, "open", fail_new_content_write)
 
     with pytest.raises(OSError, match="disk full"):
         scp_utils.quarantine("new" * 80, reason="r", source="s")

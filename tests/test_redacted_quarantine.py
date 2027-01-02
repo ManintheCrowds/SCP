@@ -213,6 +213,29 @@ def test_posix_dir_and_files_are_owner_only(qroot, monkeypatch):
 
 
 @POSIX_ONLY
+def test_private_payload_file_is_owner_only_before_chmod(qroot, monkeypatch):
+    monkeypatch.setenv("SCP_QUARANTINE_RETAIN_FULL", "1")
+    real_chmod = quarantine_privacy.os.chmod
+    observed: list[int] = []
+
+    def assert_private_before_chmod(path, mode):
+        p = Path(path)
+        if p.parent == qroot and p.name.endswith(".txt.tmp") and mode == 0o600:
+            current_mode = stat.S_IMODE(p.stat().st_mode)
+            observed.append(current_mode)
+            assert current_mode & 0o077 == 0
+        return real_chmod(path, mode)
+
+    monkeypatch.setattr(quarantine_privacy.os, "chmod", assert_private_before_chmod)
+    old_umask = os.umask(0)
+    try:
+        scp_utils.quarantine(PAYLOAD, reason="r", source="s")
+    finally:
+        os.umask(old_umask)
+    assert observed
+
+
+@POSIX_ONLY
 def test_posix_existing_loose_dir_is_tightened(qroot):
     qroot.mkdir(parents=True)
     os.chmod(qroot, 0o755)
